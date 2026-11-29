@@ -24,8 +24,22 @@
       vcpu = 6;        # of 8
       memory = 6144;   # MiB, of 11.5 GiB; the ZFS cache is capped to leave room
       docker = true;   # multi-node simulations
-      # relay creates and deletes tens of GB of clones a day.
-      unsnapshottedPaths = [ ".local/share/relay" ];
+      # relay creates and deletes tens of GB of clones a day; ~/.cache holds
+      # rebuilt caches (sccache, Nix, mise downloads) that churn on every build.
+      unsnapshottedPaths = [ ".local/share/relay" ".cache" ];
+    };
+
+    # Off-machine ZFS backup. See backup.nix. Devboxes add their own datasets.
+    # Requires /var/lib/syncoid/backup_ed25519 here and the receiving account
+    # there (imac/setup-backup-receiver.sh).
+    backup = {
+      enable = true;
+      host = "192.168.31.220"; # the iMac
+      hostKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDz8NWcjhnIHJzfa7YorgFlTZoT5DAwNhyK9oI/fyhkw";
+      target = "imac/backup/lap-hp1";
+      # Not yet: rpool/safe/home (108 GB, nearly all Personal.sparsebundle) and
+      # rpool/safe/garage-data (110 GB); the owner decides.
+      datasets = [ "rpool/safe/persist" ];
     };
   };
 }

@@ -230,6 +230,13 @@ in
       }) devboxes)
     ];
 
+    # Each devbox's snapshotted datasets go off-machine too, when that is on
+    # (../backup.nix); the unsnapshotted ones are rebuilt, so they stay here.
+    tux.backup.datasets = lib.concatMap (name: [
+      "rpool/safe/devbox/${name}/home"
+      "rpool/safe/devbox/${name}/workspaces"
+    ]) (lib.attrNames devboxes);
+
     services.sanoid.datasets = lib.listToAttrs (lib.concatMap (name: [
       (lib.nameValuePair "rpool/safe/devbox/${name}/home" snapshotPolicy)
       (lib.nameValuePair "rpool/safe/devbox/${name}/workspaces" snapshotPolicy)

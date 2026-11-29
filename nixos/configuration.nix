@@ -37,6 +37,7 @@ in {
     ./swarm.nix
     ./github-runner.nix
     ./devbox
+    ./backup.nix
     ./relay.nix
   ] ++ lib.optional (builtins.pathExists ./features.local.nix) ./features.local.nix;
 
@@ -83,52 +84,11 @@ in {
       };
   };
 
-  # ── Backup: syncoid (local) + rclone (remote) ───────────────────────────────
-  # Stage 1 — daily ZFS mirror: rpool/safe/* → rpool/backup/*
-  # Stage 2 — daily rclone push to backup-crypt remote
-  #           (skipped gracefully if /persist/backup/rclone.conf absent)
-  services.syncoid = {
-    enable   = true;
-    interval = "daily";
-    commands = {
-      "safe-home"    = { source = "rpool/safe/home";    target = "rpool/backup/home";    extraArgs = [ "--no-privilege-elevation" ]; };
-      "safe-persist" = { source = "rpool/safe/persist"; target = "rpool/backup/persist"; extraArgs = [ "--no-privilege-elevation" ]; };
-    };
-  };
-
-  systemd.services.zfs-backup-init = {
-    description   = "Ensure ZFS backup datasets exist";
-    wantedBy      = [ "multi-user.target" ];
-    after         = [ "zfs.target" ];
-    before        = [ "syncoid-safe-home.service" "syncoid-safe-persist.service" ];
-    serviceConfig = { Type = "oneshot"; RemainAfterExit = true; };
-    script = ''
-      ${zfsEnsure "rpool/backup"         [ "mountpoint=none" ]}
-      ${zfsEnsure "rpool/backup/home"    [ "mountpoint=/backup/home" ]}
-      ${zfsEnsure "rpool/backup/persist" [ "mountpoint=/backup/persist" ]}
-    '';
-  };
-
-  systemd.services.zfs-backup = {
-    description   = "ZFS off-disk backup via rclone";
-    after         = [ "network-online.target" "syncoid-safe-home.service" "syncoid-safe-persist.service" ];
-    wants         = [ "network-online.target" ];
-    serviceConfig = { Type = "oneshot"; User = "root"; TimeoutStartSec = "2h"; };
-    script = pkgs.writeShellApplication {
-      name  = "zfs-backup";
-      runtimeInputs = [ pkgs.rclone ];
-      text  = ''
-        conf=/persist/backup/rclone.conf
-        [[ -f $conf ]] || { echo "rclone.conf not found, skipping"; exit 0; }
-        rclone sync --config "$conf" --checksum --transfers 4 /backup backup-crypt:homeserver-backup
-      '';
-    } + "/bin/zfs-backup";
-  };
-
-  systemd.timers.zfs-backup = {
-    wantedBy    = [ "timers.target" ];
-    timerConfig = { OnCalendar = "daily"; RandomizedDelaySec = "30min"; Persistent = true; };
-  };
+  # ── Backup ──────────────────────────────────────────────────────────────────
+  # Off-machine ZFS replication: ./backup.nix; where to, and what, in
+  # features.local.nix. (The former same-disk syncoid to rpool/backup and its
+  # rclone stage never ran: removed 2026-11-29; the empty rpool/backup datasets
+  # are still there.)
 
   # ── Garage S3 ───────────────────────────────────────────────────────────────
   # Single-node, ZFS-backed: garage-meta (lz4) + garage-data (off, 1M records).
