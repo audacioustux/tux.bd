@@ -81,9 +81,14 @@ in
         sendOptions = "w"; # raw: encrypted and compressed as stored
         recvOptions = "u"; # never mounted on the receiving host
         extraArgs = [
+          "--compress=none"            # raw blocks are ciphertext: nothing to gain
           "--no-sync-snap"             # send sanoid's snapshots only
           "--delete-target-snapshots"  # prune there what sanoid pruned here
           "--no-privilege-elevation"   # zfs allow, not sudo, on both sides
+          # A host that sleeps or drops off Wi-Fi fails the run in about 3 minutes
+          # instead of hanging it; the next run resumes the interrupted receive.
+          "--sshoption=ServerAliveInterval=30"
+          "--sshoption=ServerAliveCountMax=6"
         ];
       }) cfg.datasets);
     };

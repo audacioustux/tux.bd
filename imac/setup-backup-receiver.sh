@@ -22,6 +22,10 @@ grep -qxF "$pubkey" "$home/.ssh/authorized_keys" 2>/dev/null || echo "$pubkey" >
 chown "$user:$user" "$home/.ssh/authorized_keys"
 chmod 600 "$home/.ssh/authorized_keys"
 
+# mbuffer smooths the stream between network and disk; syncoid uses it when
+# both ends have it.
+command -v mbuffer >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y -q mbuffer
+
 zfs list "$parent" >/dev/null 2>&1 || zfs create -o canmount=off -o mountpoint=none "$parent"
 # What syncoid needs to receive, keep in step (destroy pruned snapshots) and
 # resume an interrupted receive (hold/release, receive:append).
