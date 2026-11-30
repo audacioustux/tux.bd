@@ -22,7 +22,7 @@ On the Mac (OrbStack), from this folder:
     docker exec -it jumpbox ssh devbox-lan # at home, without Cloudflare
 
 The first connection to each prints a Cloudflare Access link: open it, sign in
-(tanjimhossain.pro@gmail.com), and the session lasts as long as its policy says.
+(the owner's email), and the session lasts as long as its policy says.
     docker exec -it jumpbox sh     # a shell inside, for anything else
 
 ## Allow its key

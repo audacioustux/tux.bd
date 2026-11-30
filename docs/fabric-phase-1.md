@@ -2,8 +2,8 @@
 
 Context: `docs/fabric.md` in this repository (github.com/audacioustux/tux.bd).
 This guide does phase 1 of it in the Cloudflare dashboard. Work in the
-owner's Cloudflare account that holds the tunnels (named **Tangimhossain1**
-by the agent that set up DEVBOX_2), in Zero Trust and in the zone settings.
+owner's Cloudflare account that holds the tunnels (the one the
+agent that set up DEVBOX_2 used), in Zero Trust and in the zone settings.
 
 ## Ground rules
 
@@ -71,7 +71,7 @@ Create one **self-hosted** Access application per name.
 | `ssh-1` | `ssh-1.audacioustux.com` | the owner only (below) | 24 hours |
 | `ssh-2` | `ssh-2.audacioustux.com` | the owner only (below) | 24 hours |
 
-The policy allows exactly one email, **tanjimhossain.pro@gmail.com**. Reuse the
+The policy allows exactly one email, **the owner's email**. Reuse the
 existing policy **DEVBOX_2 SSH owner** (it allows only that email) if the
 dashboard lets you attach it to both applications; otherwise create a policy
 named **ssh owner** with the same single email, action Allow. Do not add MFA

@@ -48,7 +48,7 @@ moved (open question 2).
 ## Access: who may reach what
 
 - Every `ssh-<n>` hostname has a Cloudflare Access application. Its policy
-  allows the owner's identity only (tanjimhossain.pro@gmail.com, as DEVBOX_2's
+  allows the owner's identity only (one email, as DEVBOX_2's
   does now), with MFA (open question 3), and sessions of a set length.
 - Clients connect with `cloudflared access ssh --hostname %h` as the ssh
   ProxyCommand; the first use opens the Access sign-in.
@@ -85,8 +85,8 @@ moved (open question 2).
   has no privileges, no Mac folders and no token, and its only way out is a
   proxy that refuses private addresses, so it cannot reach the Mac, the home
   network or private company ranges. `check.sh` proves that on the Mac itself.
-- The constraint: the MacBook is enrolled in its employer's Cloudflare One
-  (Field Nation). A device's WARP client belongs to one Zero Trust org only, so
+- The constraint: the MacBook is enrolled in an employer's Cloudflare One.
+  A device's WARP client belongs to one Zero Trust org only, so
   the Mac cannot join this fabric through WARP, and that org's Gateway blocks
   newly seen domains (`box.tux.bd` was blocked as "only recently observed").
   `audacioustux.com` itself passes. Two things to test before building on it:
