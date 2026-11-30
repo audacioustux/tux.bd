@@ -192,7 +192,11 @@ in {
     enable   = true;
     settings = {
       log.level = "info";
-      inbounds  = [{ type = "socks"; tag = "socks-in"; listen = "0.0.0.0"; listen_port = 1080; sniff = true; }];
+      # `mixed` speaks both SOCKS5 and HTTP CONNECT on one port, so the Mac's
+      # OrbStack VMs can use plain http_proxy/https_proxy as well as ALL_PROXY.
+      # Traffic exits directly via wlo1; the firewall above keeps port 1080
+      # reachable from the LAN subnet only.
+      inbounds  = [{ type = "mixed"; tag = "mixed-in"; listen = "0.0.0.0"; listen_port = 1080; sniff = true; }];
       outbounds = [{ type = "direct"; tag = "direct"; }];
     };
   };
