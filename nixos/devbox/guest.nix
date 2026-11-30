@@ -68,15 +68,20 @@ in
       [settings]
       all_compile = false
     '';
+    # ~/.local/bin (Claude Code, relay) on every shell's PATH, login or not,
+    # so `ssh devbox claude ...` works too.
+    environment.localBinInPath = true;
     programs.zsh.enable = true;
     programs.direnv.enable = true;
 
     # bubblewrap: relay's job sandbox. perf: hardware counters (the VM gets
     # the host CPU's PMU). mise: the tool manager projects and the developer's
     # global tools (~/.config/mise) are declared in. gh: git's credential
-    # helper for GitHub (`gh auth setup-git`).
+    # helper for GitHub (`gh auth setup-git`). cloudflared: ssh to hosts behind
+    # Cloudflare Access (`cloudflared access ssh`), such as DEVBOX_2.
     environment.systemPackages = with pkgs; [
       bubblewrap
+      cloudflared
       curl
       gh
       git
