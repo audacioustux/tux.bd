@@ -33,7 +33,8 @@
       vcpu = 6;        # of 8
       memory = 6144;   # MiB, of 11.5 GiB; the ZFS cache is capped to leave room
       docker = true;   # multi-node simulations
-      # Turning either on changes the devbox, so it restarts on the next switch.
+      # Turning any of these on changes the devbox, so it restarts on the next switch.
+      # zram = 4096;
       # packages = [ "go-task" "jq" "nodejs_22" "postgresql_18" "redis" "zellij" "zoxide" ];
       # web = { enable = true; port = 2280; domain = "audacioustux.com"; };
       # relay creates and deletes tens of GB of clones a day; ~/.cache holds

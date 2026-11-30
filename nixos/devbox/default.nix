@@ -137,6 +137,15 @@ let
         description = "A Docker daemon inside the devbox, with the developer in its group.";
       };
 
+      zram = mkOption {
+        type = types.nullOr types.ints.positive;
+        default = null;
+        description = ''
+          Compressed swap in the devbox's own memory, in MiB. Memory spikes slow
+          it down instead of killing programs, and nothing is written to disk.
+        '';
+      };
+
       packages = mkOption {
         type = types.listOf types.str;
         default = [ ];
@@ -183,7 +192,7 @@ let
     autostart = true;
     config = {
       imports = [ ./guest.nix ./web.nix ];
-      tux.devbox = { inherit (box) user uid authorizedKeys docker packages web; };
+      tux.devbox = { inherit (box) user uid authorizedKeys docker packages web zram; };
 
       # The host's kernel, so the devbox has the same io_uring and eBPF features.
       boot.kernelPackages = config.boot.kernelPackages;

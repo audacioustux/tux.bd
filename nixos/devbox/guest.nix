@@ -18,6 +18,7 @@ in
     authorizedKeys = lib.mkOption { type = listOf str; };
     docker = lib.mkOption { type = bool; };
     packages = lib.mkOption { type = listOf str; };
+    zram = lib.mkOption { type = nullOr int; };
   };
 
   config = {
@@ -54,6 +55,20 @@ in
     # Containers for projects that simulate clusters. Rootful is fine: the VM
     # holds it. Its data is under /var, so images survive restarts.
     virtualisation.docker.enable = cfg.docker;
+
+    # The numbers are zram's usual ones: prefer compressing idle memory early,
+    # and never read ahead.
+    zramSwap = lib.mkIf (cfg.zram != null) {
+      enable = true;
+      algorithm = "zstd";
+      memoryPercent = 100;
+      memoryMax = cfg.zram * 1024 * 1024;
+      priority = 100;
+    };
+    boot.kernel.sysctl = lib.mkIf (cfg.zram != null) {
+      "vm.swappiness" = 150;
+      "vm.page-cluster" = 0;
+    };
 
     nix.settings = {
       experimental-features = [ "nix-command" "flakes" ];
