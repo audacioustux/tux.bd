@@ -9,7 +9,7 @@ let
   # (and an empty remote ingress is replaced with defaults that 503
   # everything) — but without this file a restart is a 503 window.
   # See the file for the reasoning; keep it in sync with the dashboard.
-  configFile = ./cloudflared.yml;
+  inherit (cfg) configFile;
 
   # One connector. The token reaches it through LoadCredential, so the file
   # stays root-only and the service runs as a throwaway user.
@@ -65,6 +65,11 @@ in
         Cloudflare Zero Trust dashboard.
       '';
     };
+    configFile = lib.mkOption {
+      type = lib.types.path;
+      description = "The main tunnel's local route mirror, a node's own file.";
+    };
+
     extraTunnels = lib.mkOption {
       default = { };
       description = ''

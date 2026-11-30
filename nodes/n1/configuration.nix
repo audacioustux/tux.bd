@@ -33,11 +33,11 @@ in {
   imports = [
     ./hardware-configuration.nix
     ./machine.local.nix       # gitignored — see machine.local.nix.example
-    ./cloudflared.nix
-    ./github-runner.nix
-    ./devbox
-    ./backup.nix
-    ./relay.nix
+    ../../roles/tunnel
+    ../../roles/ci-runner
+    ../../roles/devbox
+    ../../roles/backup-sender
+    ../../roles/relay-host
   ] ++ lib.optional (builtins.pathExists ./features.local.nix) ./features.local.nix;
 
   # ── Boot ────────────────────────────────────────────────────────────────────
@@ -84,7 +84,7 @@ in {
   };
 
   # ── Backup ──────────────────────────────────────────────────────────────────
-  # Off-machine ZFS replication: ./backup.nix; where to, and what, in
+  # Off-machine ZFS replication: ../../roles/backup-sender; where to, and what, in
   # features.local.nix. (The former same-disk syncoid to rpool/backup and its
   # rclone stage never ran: removed 2026-11-29; the empty rpool/backup datasets
   # are still there.)
@@ -289,6 +289,8 @@ in {
     wantedBy    = [ "timers.target" ];
     timerConfig = { OnCalendar = "daily"; RandomizedDelaySec = "30min"; Persistent = true; };
   };
+
+  tux.cloudflared.configFile = ./cloudflared.yml;
 
   system.stateVersion = "25.11";
 }
