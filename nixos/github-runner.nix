@@ -130,7 +130,7 @@ in
 
         # Resource limits. A job here is root-equivalent through the Docker
         # socket, and the box also runs the tunnel (the only remote access
-        # to it), garage and the swarm stack — so a job must not be able to
+        # to it) and garage — so a job must not be able to
         # take the box down. All but one core, and memory well inside the
         # box's 11 GiB (6 GiB of which is reclaimable ZFS ARC). IOWeight
         # keeps it from starving ZFS commits and the backup timers.

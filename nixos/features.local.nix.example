@@ -18,9 +18,6 @@
       # };
     };
 
-    # Single-node Docker Swarm + k8swalski stack.
-    swarm.enable = true;
-
     # GitHub Actions runner for the nobinalo org.
     # Requires /persist/github-runner/token.
     githubRunner.enable = true;

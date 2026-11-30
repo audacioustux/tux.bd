@@ -34,7 +34,6 @@ in {
     ./hardware-configuration.nix
     ./machine.local.nix       # gitignored — see machine.local.nix.example
     ./cloudflared.nix
-    ./swarm.nix
     ./github-runner.nix
     ./devbox
     ./backup.nix
@@ -207,8 +206,7 @@ in {
   };
 
   # ── Docker ──────────────────────────────────────────────────────────────────
-  # iptables=false keeps Docker from bypassing the NixOS firewall and still
-  # works for this single-node swarm (validated with k8swalski).
+  # iptables=false keeps Docker from bypassing the NixOS firewall.
   virtualisation.docker = {
     enable                   = true;
     storageDriver            = "zfs";

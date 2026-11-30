@@ -31,8 +31,8 @@ The pipeline:
 ## 2. Cloudflare Tunnel (remote access)
 
 Remote access no longer uses Tailscale. A `cloudflared` connector dials out
-to Cloudflare; Cloudflare then proxies `box.tux.bd` (SSH) and
-`k8swalski.tux.bd` (HTTP) to localhost. No inbound WAN ports are opened.
+to Cloudflare; Cloudflare then proxies `box.tux.bd` (SSH) to localhost. No
+inbound WAN ports are opened.
 
 Tunnel: **TUXBOX** `b74e6a03-6f87-4be8-bce7-65b3127bab3e`
 (account `a199fa7663f456591646e01be612f2b6`, zone `tux.bd`).
@@ -44,21 +44,18 @@ into the origin). Keep it one-to-one:
 | Hostname            | Service                    | DNS                               |
 |---------------------|----------------------------|-----------------------------------|
 | `box.tux.bd`        | `ssh://localhost:22`       | CNAME → `b74e6a03-….cfargotunnel.com` (proxied) |
-| `echo.tux.bd`       | `http://localhost:8080`    | same (proxied)                    |
 | any                 | `http_status:404` (catch-all) |                              |
 
 ```
 ssh box.tux.bd                   # SSH (host key auth only)
-curl https://echo.tux.bd/livez  # k8swalski echo server over TLS at the edge
 ```
 
 The client always talks HTTPS/443 to the edge; the origin port only ever
-appears inside the service URL. The origin sees the path unmodified
-(`/livez`, `/readyz`, …).
+appears inside the service URL. The origin sees the path unmodified.
 
 > **Hostname depth matters.** The zone's Universal SSL certificate covers
 > `tux.bd` and `*.tux.bd` — one label deep. A hostname like
-> `echo.box.tux.bd` gets **no edge certificate** and the TLS handshake
+> `a.box.tux.bd` gets **no edge certificate** and the TLS handshake
 > fails outright (`ssl/tls alert handshake failure`), even though the
 > tunnel route itself is fine. Keep public hostnames one label deep.
 >
@@ -97,12 +94,11 @@ TN=b74e6a03-6f87-4be8-bce7-65b3127bab3e
 curl -X PUT -H "Authorization: Bearer $T" -H "Content-Type: application/json" \
   -d '{"config":{"ingress":[
         {"hostname":"box.tux.bd","service":"ssh://localhost:22","originRequest":{}},
-        {"hostname":"echo.tux.bd","service":"http://localhost:8080","originRequest":{}},
         {"service":"http_status:404"}]}}' \
   "https://api.cloudflare.com/client/v4/accounts/$A/cfd_tunnel/$TN/configurations"
 
 # DNS
-for n in box echo; do
+for n in box; do
   curl -X POST -H "Authorization: Bearer $T" -H "Content-Type: application/json" \
     -d "{\"type\":\"CNAME\",\"name\":\"$n.tux.bd\",\"content\":\"$TN.cfargotunnel.com\",\"proxied\":true}" \
     "https://api.cloudflare.com/client/v4/zones/$Z/dns_records"
@@ -128,8 +124,7 @@ The tunnel mirrors `DEVBOX`, which has **no** Access application: `box.tux.bd`
 is public and relies on SSH host-key auth alone. To add SSO:
 
 Zero Trust → **Access → Applications** → add `box.tux.bd` (type
-*Self-hosted*) with an allow rule for your email/IdP. The same applies to
-`k8swalski.tux.bd` if it should not be world-readable.
+*Self-hosted*) with an allow rule for your email/IdP.
 
 ### 2d. Connect over SSH
 
@@ -167,22 +162,7 @@ labels `self-hosted`, `linux`, `x64`, plus `nixos` if you add it to
 > runner, change `runs-on` to `[self-hosted, linux, x64]` and add the Rust,
 > Zig and UPX toolchains to `extraPackages`.
 
-## 4. Docker Swarm + k8swalski
-
-`nixos/swarm.nix` initialises a single-node swarm and deploys
-`compose/swarm/k8swalski.yml` on every boot / config change.
-
-```bash
-docker stack services k8swalski
-docker stack ps k8swalski
-curl http://127.0.0.1:8080/livez
-sudo systemctl restart k8swalski-stack   # force redeploy
-```
-
-k8swalski publishes port 8080 on the node, but 8080 is **not** allowed
-through the NixOS firewall — only `cloudflared` (via localhost) can reach it.
-
-## 5. Verify watchdog is active
+## 4. Verify watchdog is active
 
 ```bash
 sudo systemctl status systemd-watchdog.service 2>/dev/null \
@@ -190,7 +170,7 @@ sudo systemctl status systemd-watchdog.service 2>/dev/null \
 # Should show: iTCO_wdt
 ```
 
-## 6. Verify ZFS snapshot schedule
+## 5. Verify ZFS snapshot schedule
 
 ```bash
 sudo systemctl status sanoid.timer
@@ -198,14 +178,14 @@ sudo systemctl status syncoid-safe-home.timer
 sudo systemctl status syncoid-safe-persist.timer
 ```
 
-## 7. Check ZFS pool health
+## 6. Check ZFS pool health
 
 ```bash
 sudo zpool status
 sudo zpool list
 ```
 
-## 8. Bootstrap Garage object storage
+## 7. Bootstrap Garage object storage
 
 Garage starts but won't serve requests until secrets are placed and the cluster
 layout is initialised. Run once after first `nixos-rebuild switch`:
@@ -237,7 +217,7 @@ garage stats
 S3 API is on port 3900 (LAN only). Admin API is on 127.0.0.1:3903 (loopback only).
 The `garage` CLI wrapper in PATH automatically sources the secrets file.
 
-## 9. Notes
+## 8. Notes
 
 - Boot generations are capped at 5 (EFI partition is 511 MiB).
 - Nix GC runs weekly, deleting store paths older than 14 days.

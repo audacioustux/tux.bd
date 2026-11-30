@@ -39,10 +39,9 @@ Renaming a tunnel keeps its ID and token, so ssh-1 and ssh-2 change only in
 the dashboard. A new tunnel's token goes in a root-only file on its host
 (`/persist/cloudflared/token` on NixOS), never in a repository.
 
-Not ssh, and so not an `ssh-<n>` tunnel: TUXBOX's HTTP echo (`echo.tux.bd`
--> `http://localhost:8080`). It moves to a tunnel of its own, or is retired if
-it was only a test (open question 1). `devbox.nobinalo.com`, TheGrid's former
-devcontainer tunnel, is in the separate nobinalo account; it is retired or
+The laptop's HTTP echo (`echo.tux.bd`) was retired on 2026-11-30: route, DNS
+record, and the Docker Swarm stack behind it. `devbox.nobinalo.com`, TheGrid's
+former devcontainer tunnel, is in the separate nobinalo account; it is retired or
 moved (open question 2).
 
 ## Access: who may reach what
@@ -191,7 +190,7 @@ its host. Afterwards, delete the old route and DNS record.
 
 ## Open questions
 
-1. TUXBOX's HTTP echo: keep on its own tunnel, or retire?
+1. TUXBOX's HTTP echo: retired 2026-11-30.
 2. `devbox.nobinalo.com` (nobinalo account): retire, or move into this account?
 3. Require MFA in the Access policies?
 4. Short-lived ssh certificates from Access, or keys?
