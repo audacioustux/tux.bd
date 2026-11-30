@@ -31,12 +31,12 @@
         "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGXNKahPnaurOeUauQ+2Ze5OHOYV8THfoph0b6jkLHPc"
       ];
       vcpu = 6;        # of 8
-      memory = 6144;   # MiB, of 11.5 GiB; the ZFS cache is capped to leave room
+      memory = 7168;   # MiB, of 11.5 GiB; the ZFS cache is capped to leave room
       docker = true;   # multi-node simulations
       # Turning any of these on changes the devbox, so it restarts on the next switch.
       # zram = 4096;
       # packages = [ "go-task" "jq" "nodejs_22" "postgresql_18" "redis" "zellij" "zoxide" ];
-      # web = { enable = true; port = 2280; domain = "audacioustux.com"; };
+      # web = { enable = true; port = 2280; name = "dev-3"; domain = "audacioustux.com"; };
       # relay creates and deletes tens of GB of clones a day; ~/.cache holds
       # rebuilt caches (sccache, Nix, mise downloads) that churn on every build.
       unsnapshottedPaths = [ ".local/share/relay" ".cache" ];

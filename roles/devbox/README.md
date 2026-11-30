@@ -88,7 +88,7 @@ inside it first. Its data stays.
 
 ## Web servers by name
 
-With `web` on, `https://dev-5199.<domain>` is port 5199 inside the devbox, for
+With `web` on, `https://dev-3-5199.<domain>` is port 5199 inside node n3, for
 ports 3000-9999 except `denyPorts`, after the Cloudflare Access login
 (`web.nix`; the dashboard side is in `../../docs/fabric.md`). Turning it on
 changes the devbox, so the next switch restarts it. Do the dashboard side first:

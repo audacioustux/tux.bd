@@ -160,7 +160,7 @@ Each phase starts on the owner's go-ahead.
 
 ## Web servers on the devbox (written 2026-11-30, off)
 
-`dev-<port>.audacioustux.com` reaches a web server in devbox `main` through the
+`dev-3-<port>.audacioustux.com` reaches a web server in devbox `main` through the
 `ssh-3` tunnel. To turn it on, in this order:
 
 1. Place `ssh-3`'s token (above).

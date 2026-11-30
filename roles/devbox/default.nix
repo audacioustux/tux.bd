@@ -165,7 +165,12 @@ let
         domain = mkOption {
           type = types.str;
           example = "example.com";
-          description = "`dev-<port>.<domain>` is served from port <port> inside the devbox.";
+          description = "`<name>-<port>.<domain>` is served from port <port> inside the devbox.";
+        };
+        name = mkOption {
+          type = types.strMatching "dev-[0-9]+";
+          example = "dev-3";
+          description = "`dev-` and the devbox's node number.";
         };
         denyPorts = mkOption {
           type = types.listOf types.port;

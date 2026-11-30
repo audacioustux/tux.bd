@@ -1,4 +1,4 @@
-# The devbox's web proxy: `dev-<port>.<domain>` -> 127.0.0.1:<port>, for ports
+# The devbox's web proxy: `<name>-<port>.<domain>` -> 127.0.0.1:<port>, for ports
 # 3000-9999 minus `denyPorts`. Everything else is 404.
 #
 # Only the host reaches it (a forwarded port on the host's loopback), and the
@@ -9,12 +9,13 @@
 
 let
   cfg = config.tux.devbox.web;
-  name = ports: ''^dev-${ports}\.${lib.escapeRegex cfg.domain}(:[0-9]+)?$'';
+  name = ports: ''^${cfg.name}-${ports}\.${lib.escapeRegex cfg.domain}(:[0-9]+)?$'';
 in
 {
   options.tux.devbox.web = with lib.types; {
     enable = lib.mkOption { type = bool; };
     port = lib.mkOption { type = port; };
+    name = lib.mkOption { type = str; };
     domain = lib.mkOption { type = str; };
     denyPorts = lib.mkOption { type = listOf port; };
   };
