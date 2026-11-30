@@ -1,7 +1,7 @@
 # Fabric: hosts, tunnels and access
 
-Status: plan, for the owner's review (2026-11-30). Nothing here is built yet
-except where a phase says so.
+Status: plan (2026-11-30). Phase 1 is done except retiring DEVBOX_1, which
+waits for the owner (see Phase 1 result).
 
 ## Goal
 
@@ -120,6 +120,24 @@ Each phase starts on the owner's go-ahead.
 4. `ssh-5`: the iMac's connector and Access app.
 5. relay offload, per its design note.
 6. Retire the `*.tux.bd` hostnames.
+
+## Phase 1 result (2026-11-30, in the dashboard through Chrome)
+
+- Zones audacioustux.com, tux.bd, nobinalo.com and anydrop.me are all in the
+  one account. Answers open question 5; and `devbox.nobinalo.com` (question 2)
+  is in this account too, as tunnel DEVBOX.
+- TUXBOX renamed `ssh-1` (b74e6a03-6f87-4be8-bce7-65b3127bab3e), DEVBOX_2
+  renamed `ssh-2` (30e94df5-9dae-4aed-969c-d5b00f6d2dc9); both healthy, 1 replica.
+- Access applications `ssh-1` (ssh-1.audacioustux.com and box.tux.bd) and `ssh-2`
+  (ssh-2.audacioustux.com), 24 hours, with the reusable policy "DEVBOX_2 SSH
+  owner" (read: one rule, Allow, the owner's one email). Made before the routes,
+  so no new name was ever exposed without Access.
+- Routes ssh-1 and ssh-2 -> `ssh://localhost:22`, with their DNS records.
+- From the MacBook: both new names reach the Access login; box.tux.bd is still
+  blocked by its employer's Gateway. A login through them is not tested yet.
+- Not deleted: DEVBOX_1 (54f24e67..., down, 0 replicas, dev.tux.bd). Untouched:
+  DEVBOX (5afe3290-06b6-4a82-9461-add97160816a, down, devbox.nobinalo.com and
+  the private CIDR 192.168.215.0/24), the Mac devcontainer's tunnel.
 
 ## Dashboard work (the owner, or an agent in the dashboard)
 
