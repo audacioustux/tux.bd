@@ -10,6 +10,43 @@ let
   # everything) — but without this file a restart is a 503 window.
   # See the file for the reasoning; keep it in sync with the dashboard.
   configFile = ./cloudflared.yml;
+
+  # One connector. The token reaches it through LoadCredential, so the file
+  # stays root-only and the service runs as a throwaway user.
+  connector = { description, tokenFile, configFile, metricsPort }: {
+    inherit description;
+    wantedBy = [ "multi-user.target" ];
+    after = [ "network-online.target" ];
+    wants = [ "network-online.target" ];
+    # Don't crash-loop before the token has been provisioned.
+    unitConfig.ConditionPathExists = tokenFile;
+    serviceConfig = {
+      Type = "simple";
+      DynamicUser = true;
+      LoadCredential = "tunnel-token:${tokenFile}";
+      # --config is a global flag and must precede the `tunnel` subcommand.
+      ExecStart = "${lib.getExe pkgs.cloudflared} --no-autoupdate --config ${configFile} --metrics 127.0.0.1:${toString metricsPort} tunnel run --token-file %d/tunnel-token";
+      Restart = "on-failure";
+      RestartSec = 5;
+      # Hardening
+      NoNewPrivileges = true;
+      PrivateTmp = true;
+      PrivateDevices = true;
+      ProtectSystem = "strict";
+      ProtectHome = true;
+      ProtectKernelTunables = true;
+      ProtectKernelModules = true;
+      ProtectControlGroups = true;
+      RestrictAddressFamilies = [ "AF_INET" "AF_INET6" "AF_UNIX" ];
+      LockPersonality = true;
+    };
+  };
+
+  # The local mirror of an extra tunnel's routes (JSON is YAML to cloudflared).
+  ingressFile = name: ingress: pkgs.writeText "cloudflared-${name}.yml" (builtins.toJSON {
+    ingress = lib.mapAttrsToList (hostname: service: { inherit hostname service; }) ingress
+      ++ [ { service = "http_status:404"; } ];
+  });
 in
 {
   options.tux.cloudflared = {
@@ -24,6 +61,30 @@ in
         Cloudflare Zero Trust dashboard.
       '';
     };
+    extraTunnels = lib.mkOption {
+      default = { };
+      description = ''
+        Further tunnels whose connector runs here, by name: one tunnel per ssh
+        endpoint (../docs/fabric.md). Each starts once its token file exists.
+      '';
+      type = lib.types.attrsOf (lib.types.submodule ({ name, ... }: {
+        options = {
+          tokenFile = lib.mkOption {
+            type = lib.types.str;
+            default = "/persist/cloudflared/${name}.token";
+            description = "Root-only file with this tunnel's token.";
+          };
+          metricsPort = lib.mkOption {
+            type = lib.types.port;
+            description = "Localhost metrics port; 20241 is the main tunnel's.";
+          };
+          ingress = lib.mkOption {
+            type = lib.types.attrsOf lib.types.str;
+            description = "Hostname to service, mirroring the dashboard (which is authoritative).";
+          };
+        };
+      }));
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -31,36 +92,17 @@ in
       "d /persist/cloudflared 0700 root root -"
     ];
 
-    systemd.services.cloudflared = {
-      description = "Cloudflare Tunnel connector";
-      wantedBy = [ "multi-user.target" ];
-      after = [ "network-online.target" ];
-      wants = [ "network-online.target" ];
-
-      # Don't crash-loop before the token has been provisioned.
-      unitConfig.ConditionPathExists = cfg.tokenFile;
-
-      serviceConfig = {
-        Type = "simple";
-        DynamicUser = true;
-        LoadCredential = "tunnel-token:${cfg.tokenFile}";
-        # --config is a global flag and must precede the `tunnel` subcommand.
-        ExecStart = "${lib.getExe pkgs.cloudflared} --no-autoupdate --config ${configFile} --metrics 127.0.0.1:20241 tunnel run --token-file %d/tunnel-token";
-        Restart = "on-failure";
-        RestartSec = 5;
-
-        # Hardening
-        NoNewPrivileges = true;
-        PrivateTmp = true;
-        PrivateDevices = true;
-        ProtectSystem = "strict";
-        ProtectHome = true;
-        ProtectKernelTunables = true;
-        ProtectKernelModules = true;
-        ProtectControlGroups = true;
-        RestrictAddressFamilies = [ "AF_INET" "AF_INET6" "AF_UNIX" ];
-        LockPersonality = true;
+    systemd.services = {
+      cloudflared = connector {
+        description = "Cloudflare Tunnel connector";
+        inherit (cfg) tokenFile;
+        inherit configFile;
+        metricsPort = 20241;
       };
-    };
+    } // lib.mapAttrs' (name: t: lib.nameValuePair "cloudflared-${name}" (connector {
+      description = "Cloudflare Tunnel connector (${name})";
+      inherit (t) tokenFile metricsPort;
+      configFile = ingressFile name t.ingress;
+    })) cfg.extraTunnels;
   };
 }

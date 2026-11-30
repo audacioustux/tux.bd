@@ -5,6 +5,13 @@
   tux = {
     # Cloudflare Tunnel. Requires /persist/cloudflared/token.
     cloudflared.enable = true;
+    # The devbox's sshd (below), by its own tunnel. The connector runs on the
+    # host, not in the VM: the developer is root there, so a token inside would
+    # be readable by any agent. Requires /persist/cloudflared/ssh-3.token.
+    cloudflared.extraTunnels.ssh-3 = {
+      metricsPort = 20242;
+      ingress."ssh-3.audacioustux.com" = "ssh://localhost:2222";
+    };
 
     # Single-node Docker Swarm + k8swalski stack.
     swarm.enable = true;

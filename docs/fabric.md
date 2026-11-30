@@ -1,7 +1,7 @@
 # Fabric: hosts, tunnels and access
 
-Status: plan (2026-11-30). Phase 1 is done except retiring DEVBOX_1, which
-waits for the owner (see Phase 1 result).
+Status (2026-11-30): phase 1 done. ssh-3 and ssh-5 are set up in the dashboard
+and wait for their tokens. ssh-4 and relay offload are on hold (see below).
 
 ## Goal
 
@@ -30,10 +30,9 @@ reused.
 |---|---|---|---|---|
 | `ssh-1` | laptop (NixOS host) | laptop, `cloudflared.nix` | `ssh://localhost:22` | rename of TUXBOX (`box.tux.bd`) |
 | `ssh-2` | DEVBOX_2 (remote) | DEVBOX_2 | `ssh://localhost:22` | rename of DEVBOX_2 (`tickify.tux.bd`) |
-| `ssh-3` | devbox `main` (VM on the laptop) | inside the VM, `devbox/guest.nix` | `ssh://localhost:22` | new |
-| `ssh-4` | devbox on the MacBook | inside it | `ssh://localhost:22` | new, phase 3 |
-| `ssh-5` | iMac (backup target) | iMac | `ssh://localhost:22` | new, phase 4 |
-| DEVBOX_1 | (the removed laptop devcontainer) | none | `dev.tux.bd` | delete |
+| `ssh-3` | devbox `main` (VM on the laptop) | the laptop, `tux.cloudflared.extraTunnels` | `ssh://localhost:2222` | DEVBOX_1 renamed; token pending |
+| `ssh-4` | devbox on the MacBook | inside it | `ssh://localhost:22` | on hold; DEVBOX could be renamed for it |
+| `ssh-5` | iMac (backup target) | iMac, `imac/setup-tunnel.sh` | `ssh://localhost:22` | created; token pending |
 
 Renaming a tunnel keeps its ID and token, so ssh-1 and ssh-2 change only in
 the dashboard. A new tunnel's token goes in a root-only file on its host
@@ -140,6 +139,23 @@ Each phase starts on the owner's go-ahead.
 - Not deleted: DEVBOX_1 (54f24e67..., down, 0 replicas, dev.tux.bd). Untouched:
   DEVBOX (5afe3290-06b6-4a82-9461-add97160816a, down, devbox.nobinalo.com and
   the private CIDR 192.168.215.0/24), the Mac devcontainer's tunnel.
+
+## ssh-3 and ssh-5 (2026-11-30, in the dashboard through Chrome)
+
+- DEVBOX_1 renamed `ssh-3` (54f24c67-4428-4c53-bd17-7861248eebb3) instead of
+  deleted; route ssh-3.audacioustux.com -> `ssh://localhost:2222`. Its old
+  dev.tux.bd route points there too, so the `ssh-3` Access app covers both.
+- `ssh-5` created (a44df012-accd-4be7-89af-06723cdbe616), with its route and app.
+- ssh-3's connector runs on the laptop, not in the VM as first planned: the
+  developer has passwordless sudo in the VM, so a token there would be readable
+  by any agent or job.
+- Tokens are placed by the owner: `nixos/put-tunnel-token.sh ssh-3` on the
+  laptop (rotate ssh-3's first: the old token is in an old `.env`), and
+  `imac/setup-tunnel.sh ssh-5` on the iMac.
+- On hold until the owner confirms the MacBook's employer allows it: `ssh-4`
+  (inbound access to a machine in that employer's Zero Trust org) and relay
+  offload to it. No proxy around that employer's filter, by the laptop or
+  otherwise.
 
 ## Dashboard work (the owner, or an agent in the dashboard)
 
