@@ -1,0 +1,34 @@
+# The machines the jumpbox reaches. Their host keys are pinned in
+# /etc/ssh/ssh_known_hosts (ssh_known_hosts here), so no key is trusted blindly.
+
+Host laptop
+  HostName 192.168.31.169
+  User audacioustux
+
+# The devbox VM: its sshd listens on the laptop's 127.0.0.1:2222 only.
+Host devbox
+  HostName localhost
+  Port 2222
+  User vscode
+  ProxyJump laptop
+  HostKeyAlias devbox
+
+Host imac
+  HostName 192.168.31.220
+  User audacioustux
+
+# DEVBOX_2, through Cloudflare Access at tickify.tux.bd. This Mac's network
+# blocks *.tux.bd, so cloudflared runs on the devbox; its first use prints a
+# Cloudflare sign-in link (tanjimhossain.pro@gmail.com). The host key is not
+# pinned yet: accepted on first use, then fixed in ~/.ssh/known_hosts.
+Host devbox2
+  HostName tickify.tux.bd
+  User adventor
+  ProxyCommand ssh devbox cloudflared access ssh --hostname %h
+  StrictHostKeyChecking accept-new
+
+Host *
+  IdentityFile ~/.ssh/id_ed25519
+  StrictHostKeyChecking yes
+  ServerAliveInterval 30
+  ServerAliveCountMax 6

@@ -1,0 +1,11 @@
+# The jumpbox on the Mac (OrbStack). From this folder: docker compose up -d --build
+services:
+  jumpbox:
+    build: .
+    container_name: jumpbox
+    hostname: jumpbox
+    restart: unless-stopped
+    volumes:
+      - home:/home/jump   # the key and known_hosts; kept across rebuilds
+volumes:
+  home:
