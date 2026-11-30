@@ -134,7 +134,9 @@ Each phase starts on the owner's go-ahead.
   so no new name was ever exposed without Access.
 - Routes ssh-1 and ssh-2 -> `ssh://localhost:22`, with their DNS records.
 - From the MacBook: both new names reach the Access login; box.tux.bd is still
-  blocked by its employer's Gateway. A login through them is not tested yet.
+  blocked by its employer's Gateway. Login through ssh-1 works end to end from
+  the MacBook (the owner signed in through Access; sshd answered
+  audacioustux-lap-hp1). ssh-2 is not logged into yet.
 - Not deleted: DEVBOX_1 (54f24e67..., down, 0 replicas, dev.tux.bd). Untouched:
   DEVBOX (5afe3290-06b6-4a82-9461-add97160816a, down, devbox.nobinalo.com and
   the private CIDR 192.168.215.0/24), the Mac devcontainer's tunnel.
