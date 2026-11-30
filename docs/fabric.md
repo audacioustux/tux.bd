@@ -32,7 +32,7 @@ reused.
 | `ssh-1` | laptop (NixOS host) | laptop, `cloudflared.nix` | `ssh://localhost:22` | rename of TUXBOX (`box.tux.bd`) |
 | `ssh-2` | DEVBOX_2 (remote) | DEVBOX_2 | `ssh://localhost:22` | rename of DEVBOX_2 (`tickify.tux.bd`) |
 | `ssh-3` | devbox `main` (VM on the laptop) | the laptop, `tux.cloudflared.extraTunnels` | `ssh://localhost:2222` | DEVBOX_1 renamed; token pending |
-| `ssh-4` | devbox on the MacBook | its own container, `../macbox/` | `ssh://devbox:2222` | built; DEVBOX to be renamed for it |
+| `ssh-4` | devbox on the MacBook | its own container, `../macbox/` | `ssh://devbox:2222` | DEVBOX renamed; not started yet |
 | `ssh-5` | iMac (backup target) | iMac, `imac/setup-tunnel.sh` | `ssh://localhost:22` | created; token pending |
 
 Renaming a tunnel keeps its ID and token, so ssh-1 and ssh-2 change only in
@@ -155,7 +155,10 @@ Each phase starts on the owner's go-ahead.
   laptop (rotate ssh-3's first: the old token is in an old `.env`), and
   `imac/setup-tunnel.sh ssh-5` on the iMac.
 - `ssh-4`: the owner's go-ahead on 2026-11-30, for an unprivileged, isolated
-  container. No proxy around the employer's filter, by the laptop or otherwise.
+  container. DEVBOX (5afe3290-06b6-4a82-9461-add97160816a) renamed; route
+  ssh-4.audacioustux.com -> `ssh://devbox:2222`; its Access app also covers the
+  old devbox.nobinalo.com. Its private route 192.168.215.0/24 was deleted.
+  Rotate its token before use. No proxy around the employer's filter, by the laptop or otherwise.
 
 ## Dashboard work (the owner, or an agent in the dashboard)
 
