@@ -70,12 +70,20 @@ moved (open question 2).
 - devbox -> DEVBOX_2: through `ssh-2`, with the devbox's own key
   (`~/.ssh/devbox2_ed25519`) and, for unattended use, a service token.
 
-## The Mac devbox
+## The MacBook: two containers (owner, 2026-11-30)
 
-- An OrbStack NixOS machine, declared in tux.bd from the same `guest.nix` as
-  the laptop's devbox (developer account, Docker, nix-ld, mise, gh,
-  cloudflared), with its own connector for `ssh-4`. It replaces the
-  devcontainer the Mac uses today.
+    MacBook (OrbStack)
+    ├─ jumpbox     cloudflared access  ──► ssh-1 .. ssh-5
+    └─ mac devbox  connector ssh-4  ◄── ssh from anywhere (relay offload target)
+
+- The jumpbox (`../jumpbox/`): a tiny Alpine container with an ssh client and
+  cloudflared (pinned release, checksum-verified). It reaches every
+  `ssh-<n>` through Access, with direct `*-lan` entries as the fallback at
+  home. Its key lives in a volume, never in the repo. Outbound only.
+- The Mac devbox: an OrbStack NixOS machine, declared in tux.bd from the same
+  `guest.nix` as the laptop's devbox (developer account, Docker, nix-ld, mise,
+  gh, cloudflared), with its own connector for `ssh-4`, so you and relay log
+  into it with ssh. It replaces the devcontainer the Mac uses today.
 - The constraint: the MacBook is enrolled in its employer's Cloudflare One
   (Field Nation). A device's WARP client belongs to one Zero Trust org only, so
   the Mac cannot join this fabric through WARP, and that org's Gateway blocks

@@ -1,31 +1,48 @@
-# The machines the jumpbox reaches. Their host keys are pinned in
-# /etc/ssh/ssh_known_hosts (ssh_known_hosts here), so no key is trusted blindly.
+# The machines the jumpbox reaches (../docs/fabric.md): each through its own
+# Cloudflare tunnel, ssh-<n>.audacioustux.com, behind Cloudflare Access. The
+# first use of each prints an Access sign-in link. Host keys are pinned in
+# /etc/ssh/ssh_known_hosts (ssh_known_hosts here).
 
-Host laptop
+Host ssh-1 laptop
+  HostName ssh-1.audacioustux.com
+  User audacioustux
+
+Host ssh-2 devbox2
+  HostName ssh-2.audacioustux.com
+  User adventor
+  StrictHostKeyChecking accept-new   # its key is not pinned yet
+
+Host ssh-3 devbox
+  HostName ssh-3.audacioustux.com
+  User vscode
+
+Host ssh-4 macbox
+  HostName ssh-4.audacioustux.com
+  User vscode
+  StrictHostKeyChecking accept-new   # not built yet
+
+Host ssh-5 imac
+  HostName ssh-5.audacioustux.com
+  User audacioustux
+
+# At home, when Cloudflare or the internet is down: direct and key-only.
+Host laptop-lan
   HostName 192.168.31.169
   User audacioustux
 
-# The devbox VM: its sshd listens on the laptop's 127.0.0.1:2222 only.
-Host devbox
+Host devbox-lan
   HostName localhost
   Port 2222
   User vscode
-  ProxyJump laptop
-  HostKeyAlias devbox
+  ProxyJump laptop-lan
+  HostKeyAlias ssh-3.audacioustux.com
 
-Host imac
+Host imac-lan
   HostName 192.168.31.220
   User audacioustux
 
-# DEVBOX_2, through Cloudflare Access at tickify.tux.bd. This Mac's network
-# blocks *.tux.bd, so cloudflared runs on the devbox; its first use prints a
-# Cloudflare sign-in link (tanjimhossain.pro@gmail.com). The host key is not
-# pinned yet: accepted on first use, then fixed in ~/.ssh/known_hosts.
-Host devbox2
-  HostName tickify.tux.bd
-  User adventor
-  ProxyCommand ssh devbox cloudflared access ssh --hostname %h
-  StrictHostKeyChecking accept-new
+Match host *.audacioustux.com
+  ProxyCommand cloudflared access ssh --hostname %h
 
 Host *
   IdentityFile ~/.ssh/id_ed25519
