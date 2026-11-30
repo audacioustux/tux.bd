@@ -1,0 +1,130 @@
+# Fabric: hosts, tunnels and access
+
+Status: plan, for the owner's review (2026-11-30). Nothing here is built yet
+except where a phase says so.
+
+## Goal
+
+Every machine reachable by one canonical name, from anywhere, behind one
+identity check, with one Cloudflare account as the fabric that connects them.
+Bulk traffic between machines at home stays on the home network. Each devbox
+is built from the same recipe, so relay can spread its jobs over them.
+
+## Decisions so far (the owner's words, 2026-11-30)
+
+- "all should be `<TUNNEL_NAME>.audacioustux.com`"
+- "all ssh access should go through cloudflare tunnel"
+- "rename the tunnels too... all with `ssh-<n>`"
+- A devbox on the MacBook too, "so that we can offload jobs here from relay",
+  and "cloudflare one / tunnel would be the fabric connecting all the hosts
+  under one account".
+
+## Hosts and tunnels
+
+One tunnel per ssh endpoint, named `ssh-<n>`, with one public hostname,
+`ssh-<n>.audacioustux.com`, routed to that endpoint's sshd. One label under
+the zone, so Cloudflare's Universal certificate covers it; numbers are never
+reused.
+
+| Tunnel | Host | Connector runs on | Route | Status |
+|---|---|---|---|---|
+| `ssh-1` | laptop (NixOS host) | laptop, `cloudflared.nix` | `ssh://localhost:22` | rename of TUXBOX (`box.tux.bd`) |
+| `ssh-2` | DEVBOX_2 (remote) | DEVBOX_2 | `ssh://localhost:22` | rename of DEVBOX_2 (`tickify.tux.bd`) |
+| `ssh-3` | devbox `main` (VM on the laptop) | inside the VM, `devbox/guest.nix` | `ssh://localhost:22` | new |
+| `ssh-4` | devbox on the MacBook | inside it | `ssh://localhost:22` | new, phase 3 |
+| `ssh-5` | iMac (backup target) | iMac | `ssh://localhost:22` | new, phase 4 |
+| DEVBOX_1 | (the removed laptop devcontainer) | none | `dev.tux.bd` | delete |
+
+Renaming a tunnel keeps its ID and token, so ssh-1 and ssh-2 change only in
+the dashboard. A new tunnel's token goes in a root-only file on its host
+(`/persist/cloudflared/token` on NixOS), never in a repository.
+
+Not ssh, and so not an `ssh-<n>` tunnel: TUXBOX's HTTP echo (`echo.tux.bd`
+-> `http://localhost:8080`). It moves to a tunnel of its own, or is retired if
+it was only a test (open question 1). `devbox.nobinalo.com`, TheGrid's former
+devcontainer tunnel, is in the separate nobinalo account; it is retired or
+moved (open question 2).
+
+## Access: who may reach what
+
+- Every `ssh-<n>` hostname has a Cloudflare Access application. Its policy
+  allows the owner's identity only (tanjimhossain.pro@gmail.com, as DEVBOX_2's
+  does now), with MFA (open question 3), and sessions of a set length.
+- Clients connect with `cloudflared access ssh --hostname %h` as the ssh
+  ProxyCommand; the first use opens the Access sign-in.
+- sshd stays key-only everywhere. Optionally, Access issues short-lived ssh
+  certificates after sign-in and sshd trusts its CA, so no long-lived user key
+  exists at all (open question 4).
+- Nothing listens for ssh on a public address. On the home network, direct
+  key-only ssh stays as the fallback for when Cloudflare or the internet is
+  down; it is never forwarded from outside.
+
+## Traffic between machines
+
+- Bulk, at home: direct on the LAN, not through Cloudflare (it would cross the
+  internet uplink twice). This is the laptop -> iMac backup (syncoid, raw ZFS
+  sends; `nixos/backup.nix`).
+- relay offload, laptop -> Mac devbox: direct when both are at home; through
+  `ssh-4` with an Access service token when not. A service token is a secret:
+  it lives in a root-only file on the sender, like the tunnel tokens.
+- devbox -> DEVBOX_2: through `ssh-2`, with the devbox's own key
+  (`~/.ssh/devbox2_ed25519`) and, for unattended use, a service token.
+
+## The Mac devbox
+
+- An OrbStack NixOS machine, declared in tux.bd from the same `guest.nix` as
+  the laptop's devbox (developer account, Docker, nix-ld, mise, gh,
+  cloudflared), with its own connector for `ssh-4`. It replaces the
+  devcontainer the Mac uses today.
+- The constraint: the MacBook is enrolled in its employer's Cloudflare One
+  (Field Nation). A device's WARP client belongs to one Zero Trust org only, so
+  the Mac cannot join this fabric through WARP, and that org's Gateway blocks
+  newly seen domains (`box.tux.bd` was blocked as "only recently observed").
+  `audacioustux.com` itself passes. Two things to test before building on it:
+  (a) a cloudflared connector running on the Mac reaches Cloudflare's edge;
+  (b) `ssh-<n>.audacioustux.com` is not blocked from the Mac. If (a) fails, the
+  Mac devbox is reached over the LAN at home only.
+
+## relay offload (outline)
+
+relay on the laptop's devbox dispatches some jobs to the Mac devbox. To settle
+in its own design note, against relay's code: how a job reaches a remote host
+(relay's remote job containers, capped by the laptop's `relay.slice`), how its
+clone and results travel, how quota and accounts stay single-sourced, and what
+happens when the remote host disappears mid-job.
+
+## Phases
+
+Each phase starts on the owner's go-ahead.
+
+0. Test the Mac: a throwaway cloudflared connector and a test hostname
+   (`ssh-0.audacioustux.com`, deleted after) answer (a) and (b) above.
+1. Canonical names for what exists: rename TUXBOX -> `ssh-1` and DEVBOX_2 ->
+   `ssh-2`; add their `audacioustux.com` routes and Access apps; delete
+   DEVBOX_1; decide the echo service. tux.bd: `cloudflared.yml`, ssh configs,
+   READMEs follow. Old `*.tux.bd` routes stay until the new ones are proven,
+   then go.
+2. `ssh-3`: a connector inside devbox `main` (token on the laptop, shared into
+   the VM read-only), with its route and Access app.
+3. `ssh-4`: the Mac devbox (OrbStack NixOS machine from tux.bd) and its
+   connector. Then the Mac devcontainer is deprovisioned and `jumpbox/` is
+   removed from tux.bd.
+4. `ssh-5`: the iMac's connector and Access app.
+5. relay offload, per its design note.
+6. Retire the `*.tux.bd` hostnames.
+
+## Dashboard work (the owner, or an agent in the dashboard)
+
+Per phase: create or rename the tunnel; add the public hostname route
+`ssh-<n>.audacioustux.com` -> `ssh://localhost:22`; add the Access application
+with the owner-only policy; hand over the new tunnel's token to be placed on
+its host. Afterwards, delete the old route and DNS record.
+
+## Open questions
+
+1. TUXBOX's HTTP echo: keep on its own tunnel, or retire?
+2. `devbox.nobinalo.com` (nobinalo account): retire, or move into this account?
+3. Require MFA in the Access policies?
+4. Short-lived ssh certificates from Access, or keys?
+5. Are `audacioustux.com` and `tux.bd` in the same Cloudflare account? (Same
+   name servers, stan and ariadne, suggest so.)
