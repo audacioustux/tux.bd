@@ -22,6 +22,11 @@ grep -qxF "$pubkey" "$home/.ssh/authorized_keys" 2>/dev/null || echo "$pubkey" >
 chown "$user:$user" "$home/.ssh/authorized_keys"
 chmod 600 "$home/.ssh/authorized_keys"
 
+# A backup target must stay awake: a desktop suspends after a few idle minutes
+# and cuts every transfer off (the owner, 2026-11-30). The screen still blanks.
+# Undo: systemctl unmask <the same targets>.
+systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target
+
 # mbuffer smooths the stream between network and disk; syncoid uses it when
 # both ends have it.
 command -v mbuffer >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y -q mbuffer
