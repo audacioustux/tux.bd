@@ -16,12 +16,10 @@
 # The origin port appears only here, inside the service URL. The client
 # always speaks HTTPS/443 to the edge.
 #
-# Hostname depth: the zone's Universal SSL certificate covers `tux.bd` and
-# `*.tux.bd` — one label deep. A deeper name such as `a.box.tux.bd` gets
+# Hostname depth: the zone's Universal SSL certificate covers `audacioustux.com`
+# and `*.audacioustux.com` — one label deep. A deeper name such as `a.b.audacioustux.com` gets
 # no edge certificate and the TLS handshake fails outright.
 ingress:
-  - hostname: box.tux.bd
-    service: ssh://localhost:22
   - hostname: ssh-1.audacioustux.com
     service: ssh://localhost:22
   - service: http_status:404

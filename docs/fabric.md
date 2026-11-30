@@ -181,6 +181,14 @@ answers 404 for databases, ports outside 3000-9999 and look-alike names;
 cloudflared matches `ssh-3` before the wildcard. Not tested: Access, live reload
 (websockets), and the forwarded port itself.
 
+## Old names (2026-11-30)
+
+Removed, each with its route, DNS record and Access entry: box.tux.bd,
+dev.tux.bd, devbox.nobinalo.com and echo.tux.bd. The Access policy "DEVBOX_2 SSH
+owner" is now "owner". tickify.tux.bd goes once a login through ssh-2 is tested.
+ssh-3 and ssh-5 are connected; a login through ssh-3 works. The `dev` Access app
+and the wildcard route on ssh-3 exist; nothing listens behind them yet.
+
 ## Dashboard work (the owner, or an agent in the dashboard)
 
 Per phase: create or rename the tunnel; add the public hostname route
@@ -191,7 +199,7 @@ its host. Afterwards, delete the old route and DNS record.
 ## Open questions
 
 1. TUXBOX's HTTP echo: retired 2026-11-30.
-2. `devbox.nobinalo.com` (nobinalo account): retire, or move into this account?
+2. `devbox.nobinalo.com`: retired 2026-11-30.
 3. Require MFA in the Access policies?
 4. Short-lived ssh certificates from Access, or keys?
 5. Are `audacioustux.com` and `tux.bd` in the same Cloudflare account? (Same

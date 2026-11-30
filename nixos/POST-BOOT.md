@@ -31,11 +31,11 @@ The pipeline:
 ## 2. Cloudflare Tunnel (remote access)
 
 Remote access no longer uses Tailscale. A `cloudflared` connector dials out
-to Cloudflare; Cloudflare then proxies `box.tux.bd` (SSH) to localhost. No
+to Cloudflare; Cloudflare then proxies `ssh-1.audacioustux.com` (SSH) to localhost. No
 inbound WAN ports are opened.
 
-Tunnel: **TUXBOX** `b74e6a03-6f87-4be8-bce7-65b3127bab3e`
-(account `a199fa7663f456591646e01be612f2b6`, zone `tux.bd`).
+Tunnel: **ssh-1** (formerly TUXBOX) `b74e6a03-6f87-4be8-bce7-65b3127bab3e`
+(account `a199fa7663f456591646e01be612f2b6`, zone `audacioustux.com`).
 
 One hostname per service — the edge maps a hostname to exactly one service,
 so a hostname carrying both would need path rules (which leak the prefix
@@ -43,19 +43,19 @@ into the origin). Keep it one-to-one:
 
 | Hostname            | Service                    | DNS                               |
 |---------------------|----------------------------|-----------------------------------|
-| `box.tux.bd`        | `ssh://localhost:22`       | CNAME → `b74e6a03-….cfargotunnel.com` (proxied) |
+| `ssh-1.audacioustux.com` | `ssh://localhost:22`  | CNAME → `b74e6a03-….cfargotunnel.com` (proxied) |
 | any                 | `http_status:404` (catch-all) |                              |
 
 ```
-ssh box.tux.bd                   # SSH (host key auth only)
+ssh ssh-1.audacioustux.com       # SSH, after the Access login
 ```
 
 The client always talks HTTPS/443 to the edge; the origin port only ever
 appears inside the service URL. The origin sees the path unmodified.
 
 > **Hostname depth matters.** The zone's Universal SSL certificate covers
-> `tux.bd` and `*.tux.bd` — one label deep. A hostname like
-> `a.box.tux.bd` gets **no edge certificate** and the TLS handshake
+> `audacioustux.com` and `*.audacioustux.com` — one label deep. A hostname like
+> `a.b.audacioustux.com` gets **no edge certificate** and the TLS handshake
 > fails outright (`ssl/tls alert handshake failure`), even though the
 > tunnel route itself is fine. Keep public hostnames one label deep.
 >
@@ -63,7 +63,7 @@ appears inside the service URL. The origin sees the path unmodified.
 > Manager (a paid add-on on every plan), and Cloudflare explicitly
 > excludes Cloudflare Tunnel hostnames from its automatic issuance.
 > The only route to a deeper name is a manually ordered advanced
-> certificate (ACM, paid) covering `*.box.tux.bd`.
+> certificate (ACM, paid) covering `*.b.audacioustux.com`.
 
 ### 2a. Connector token (already done)
 
@@ -87,20 +87,20 @@ managed from it, so they can be re-applied without the dashboard:
 ```bash
 T=$(sudo cat /persist/cloudflare/api-token)
 A=a199fa7663f456591646e01be612f2b6
-Z=09ee29afcdbaa36aeac7d2203d5fd33e
+Z=...   # the zone ID of audacioustux.com, from its overview page
 TN=b74e6a03-6f87-4be8-bce7-65b3127bab3e
 
 # ingress rules (the connector picks this up live, no restart needed)
 curl -X PUT -H "Authorization: Bearer $T" -H "Content-Type: application/json" \
   -d '{"config":{"ingress":[
-        {"hostname":"box.tux.bd","service":"ssh://localhost:22","originRequest":{}},
+        {"hostname":"ssh-1.audacioustux.com","service":"ssh://localhost:22","originRequest":{}},
         {"service":"http_status:404"}]}}' \
   "https://api.cloudflare.com/client/v4/accounts/$A/cfd_tunnel/$TN/configurations"
 
 # DNS
-for n in box; do
+for n in ssh-1; do
   curl -X POST -H "Authorization: Bearer $T" -H "Content-Type: application/json" \
-    -d "{\"type\":\"CNAME\",\"name\":\"$n.tux.bd\",\"content\":\"$TN.cfargotunnel.com\",\"proxied\":true}" \
+    -d "{\"type\":\"CNAME\",\"name\":\"$n.audacioustux.com\",\"content\":\"$TN.cfargotunnel.com\",\"proxied\":true}" \
     "https://api.cloudflare.com/client/v4/zones/$Z/dns_records"
 done
 ```
@@ -118,24 +118,22 @@ window. Change both together.
 **off** — the API refuses to flip it on an existing tunnel; enable it in the
 dashboard under the tunnel's *Private network* tab if you want it.
 
-### 2c. Protect it with Cloudflare Access (optional)
+### 2c. Cloudflare Access
 
-The tunnel mirrors `DEVBOX`, which has **no** Access application: `box.tux.bd`
-is public and relies on SSH host-key auth alone. To add SSO:
-
-Zero Trust → **Access → Applications** → add `box.tux.bd` (type
-*Self-hosted*) with an allow rule for your email/IdP.
+`ssh-1.audacioustux.com` has an Access application (type *Self-hosted*) with the
+reusable policy `owner`. Add both before routing any new hostname
+(`../docs/fabric.md`).
 
 ### 2d. Connect over SSH
 
 Add this to the client's `~/.ssh/config` (the client needs `cloudflared`):
 
 ```
-Host box.tux.bd
+Host ssh-1.audacioustux.com
   ProxyCommand cloudflared access ssh --hostname %h
 ```
 
-Then `ssh box.tux.bd`. Key-only auth is already enforced on the host.
+Then `ssh ssh-1.audacioustux.com`. Key-only auth is already enforced on the host.
 
 ## 3. GitHub Actions runner (nobinalo org)
 
