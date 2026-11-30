@@ -14,6 +14,7 @@ On the Mac (OrbStack), from this folder:
 
     docker compose up -d --build
     docker logs jumpbox            # shows the new public key, the first time
+    docker exec -it jumpbox ssh-keygen -p -f .ssh/id_ed25519   # set a passphrase on it
 
 ## Use
 

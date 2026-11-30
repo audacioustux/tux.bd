@@ -5,6 +5,10 @@ services:
     container_name: jumpbox
     hostname: jumpbox
     restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: [/tmp]
     volumes:
       - home:/home/jump   # the key and known_hosts; kept across rebuilds
 volumes:

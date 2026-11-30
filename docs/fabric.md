@@ -1,7 +1,8 @@
 # Fabric: hosts, tunnels and access
 
 Status (2026-11-30): phase 1 done. ssh-3 and ssh-5 are set up in the dashboard
-and wait for their tokens. ssh-4 and relay offload are on hold (see below).
+and wait for their tokens. ssh-4 is built and tested, and waits to be started on
+the Mac; relay offload comes after.
 
 ## Goal
 
@@ -31,7 +32,7 @@ reused.
 | `ssh-1` | laptop (NixOS host) | laptop, `cloudflared.nix` | `ssh://localhost:22` | rename of TUXBOX (`box.tux.bd`) |
 | `ssh-2` | DEVBOX_2 (remote) | DEVBOX_2 | `ssh://localhost:22` | rename of DEVBOX_2 (`tickify.tux.bd`) |
 | `ssh-3` | devbox `main` (VM on the laptop) | the laptop, `tux.cloudflared.extraTunnels` | `ssh://localhost:2222` | DEVBOX_1 renamed; token pending |
-| `ssh-4` | devbox on the MacBook | inside it | `ssh://localhost:22` | on hold; DEVBOX could be renamed for it |
+| `ssh-4` | devbox on the MacBook | its own container, `../macbox/` | `ssh://devbox:2222` | built; DEVBOX to be renamed for it |
 | `ssh-5` | iMac (backup target) | iMac, `imac/setup-tunnel.sh` | `ssh://localhost:22` | created; token pending |
 
 Renaming a tunnel keeps its ID and token, so ssh-1 and ssh-2 change only in
@@ -79,10 +80,11 @@ moved (open question 2).
   cloudflared (pinned release, checksum-verified). It reaches every
   `ssh-<n>` through Access, with direct `*-lan` entries as the fallback at
   home. Its key lives in a volume, never in the repo. Outbound only.
-- The Mac devbox: an OrbStack NixOS machine, declared in tux.bd from the same
-  `guest.nix` as the laptop's devbox (developer account, Docker, nix-ld, mise,
-  gh, cloudflared), with its own connector for `ssh-4`, so you and relay log
-  into it with ssh. It replaces the devcontainer the Mac uses today.
+- The Mac devbox (`../macbox/`): plain containers, not an OrbStack machine,
+  which would share the Mac's files and could run commands on macOS. The devbox
+  has no privileges, no Mac folders and no token, and its only way out is a
+  proxy that refuses private addresses, so it cannot reach the Mac, the home
+  network or private company ranges. `check.sh` proves that on the Mac itself.
 - The constraint: the MacBook is enrolled in its employer's Cloudflare One
   (Field Nation). A device's WARP client belongs to one Zero Trust org only, so
   the Mac cannot join this fabric through WARP, and that org's Gateway blocks
@@ -113,7 +115,7 @@ Each phase starts on the owner's go-ahead.
    then go.
 2. `ssh-3`: a connector inside devbox `main` (token on the laptop, shared into
    the VM read-only), with its route and Access app.
-3. `ssh-4`: the Mac devbox (OrbStack NixOS machine from tux.bd) and its
+3. `ssh-4`: the Mac devbox (`../macbox/`) and its
    connector. Then the Mac devcontainer is deprovisioned and `jumpbox/` is
    removed from tux.bd.
 4. `ssh-5`: the iMac's connector and Access app.
@@ -152,10 +154,8 @@ Each phase starts on the owner's go-ahead.
 - Tokens are placed by the owner: `nixos/put-tunnel-token.sh ssh-3` on the
   laptop (rotate ssh-3's first: the old token is in an old `.env`), and
   `imac/setup-tunnel.sh ssh-5` on the iMac.
-- On hold until the owner confirms the MacBook's employer allows it: `ssh-4`
-  (inbound access to a machine in that employer's Zero Trust org) and relay
-  offload to it. No proxy around that employer's filter, by the laptop or
-  otherwise.
+- `ssh-4`: the owner's go-ahead on 2026-11-30, for an unprivileged, isolated
+  container. No proxy around the employer's filter, by the laptop or otherwise.
 
 ## Dashboard work (the owner, or an agent in the dashboard)
 
