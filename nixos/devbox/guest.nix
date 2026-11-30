@@ -79,7 +79,7 @@ in
     # the host CPU's PMU). mise: the tool manager projects and the developer's
     # global tools (~/.config/mise) are declared in. gh: git's credential
     # helper for GitHub (`gh auth setup-git`). cloudflared: ssh to hosts behind
-    # Cloudflare Access (`cloudflared access ssh`), such as DEVBOX_2.
+    # Cloudflare Access (`cloudflared access ssh`), such as ssh-2.
     environment.systemPackages = with pkgs; [
       bubblewrap
       cloudflared

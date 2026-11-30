@@ -29,8 +29,8 @@ reused.
 
 | Tunnel | Host | Connector runs on | Route | Status |
 |---|---|---|---|---|
-| `ssh-1` | laptop (NixOS host) | laptop, `cloudflared.nix` | `ssh://localhost:22` | rename of TUXBOX (`box.tux.bd`) |
-| `ssh-2` | DEVBOX_2 (remote) | DEVBOX_2 | `ssh://localhost:22` | rename of DEVBOX_2 (`tickify.tux.bd`) |
+| `ssh-1` | laptop (NixOS host) | laptop, `cloudflared.nix` | `ssh://localhost:22` | connected; was TUXBOX |
+| `ssh-2` | Mac mini (remote) | Mac mini | `ssh://localhost:22` | connected, login not tested; was DEVBOX_2 (`tickify.tux.bd`) |
 | `ssh-3` | devbox `main` (VM on the laptop) | the laptop, `tux.cloudflared.extraTunnels` | `ssh://localhost:2222` | DEVBOX_1 renamed; token pending |
 | `ssh-4` | devbox on the MacBook | its own container, `../macbox/` | `ssh://devbox:2222` | DEVBOX renamed; not started yet |
 | `ssh-5` | iMac (backup target) | iMac, `imac/setup-tunnel.sh` | `ssh://localhost:22` | created; token pending |
@@ -47,8 +47,7 @@ moved (open question 2).
 ## Access: who may reach what
 
 - Every `ssh-<n>` hostname has a Cloudflare Access application. Its policy
-  allows the owner's identity only (one email, as DEVBOX_2's
-  does now), with MFA (open question 3), and sessions of a set length.
+  allows the owner's identity only (one email), with MFA (open question 3), and sessions of a set length.
 - Clients connect with `cloudflared access ssh --hostname %h` as the ssh
   ProxyCommand; the first use opens the Access sign-in.
 - sshd stays key-only everywhere. Optionally, Access issues short-lived ssh
@@ -66,8 +65,8 @@ moved (open question 2).
 - relay offload, laptop -> Mac devbox: direct when both are at home; through
   `ssh-4` with an Access service token when not. A service token is a secret:
   it lives in a root-only file on the sender, like the tunnel tokens.
-- devbox -> DEVBOX_2: through `ssh-2`, with the devbox's own key
-  (`~/.ssh/devbox2_ed25519`) and, for unattended use, a service token.
+- devbox -> Mac mini: through `ssh-2`, with the devbox's own key
+  (`~/.ssh/ssh-2_ed25519`) and, for unattended use, a service token.
 
 ## The MacBook: two containers (owner, 2026-11-30)
 

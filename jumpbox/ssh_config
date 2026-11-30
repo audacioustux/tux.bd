@@ -7,7 +7,7 @@ Host ssh-1 laptop
   HostName ssh-1.audacioustux.com
   User audacioustux
 
-Host ssh-2 devbox2
+Host ssh-2
   HostName ssh-2.audacioustux.com
   User adventor
   StrictHostKeyChecking accept-new   # its key is not pinned yet
