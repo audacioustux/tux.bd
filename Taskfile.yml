@@ -1,0 +1,18 @@
+# yaml-language-server: $schema=https://taskfile.dev/schema.json
+# What you can do in this repository: `task --list`. Tasks only select and
+# sequence; anything with logic is a script beside what it works on.
+version: "3"
+
+includes:
+  n1: { taskfile: nodes/n1/Taskfile.yml, dir: nodes/n1 }
+  n4: { taskfile: nodes/n4/Taskfile.yml, dir: nodes/n4 }
+
+tasks:
+  default:
+    desc: List the tasks
+    cmd: task --list
+    silent: true
+
+  lint:
+    desc: Check every script with ShellCheck
+    cmd: shellcheck $(git ls-files '*.sh')

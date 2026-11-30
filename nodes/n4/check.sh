@@ -2,6 +2,11 @@
 # Prove the isolation from inside the devbox container. Run from this folder:
 #   ./check.sh
 set -u
+# Every probe below needs these inside the devbox. Without them a probe that
+# cannot run would look like a connection that was blocked.
+for t in sh bash timeout awk grep sort curl getent tr wc id touch; do
+  docker compose exec -T devbox sh -c "command -v $t" >/dev/null 2>&1 || { echo "FAIL  the devbox has no '$t' (or is not running): nothing below would mean anything"; exit 2; }
+done
 run() { docker compose exec -T devbox sh -c "$1" 2>/dev/null; }
 fail=0
 ok() { if [ "$2" = "$3" ]; then echo "PASS  $1"; else echo "FAIL  $1 (got: $2)"; fail=1; fi; }
@@ -17,20 +22,24 @@ ok "no route out of its own" "$(run "awk '\$2==\"00000000\"' /proc/net/route | w
 tcp() { run "timeout 4 bash -c 'exec 3<>/dev/tcp/$1/$2' 2>/dev/null && echo open || echo blocked"; }
 ok "control: the proxy is reachable" "$(tcp proxy 3128)" open
 ok "no IPv6" "$(run "grep -vc ' lo$' /proc/net/if_inet6")" 0
-# The host's address on each network, if it has one, is the first of the subnet.
-mine=$(run 'hostname -I')
-for a in $mine; do
+# An isolated network gives the host no address. Where the first address of a
+# subnet is neither ours nor another container's, nothing may answer ARP there:
+# that sees the host even when none of its ports is open.
+own=$(run "awk '/32 host/ {print f} {f = \$2}' /proc/net/fib_trie | sort -u | grep -v '^127'" | tr '\n' ' ')
+ok "control: the devbox has two addresses" "$(echo "$own" | wc -w | tr -d ' ')" 2
+taken="$own $(run 'getent hosts proxy cloudflared' | cut -d' ' -f1 | tr '\n' ' ')"
+for a in $own; do
   gw=${a%.*}.1
-  case " $mine " in *" $gw "*) continue ;; esac
+  case " $taken " in *" $gw "*) echo "      ($gw is a container, so the host cannot have it)"; continue ;; esac
   for p in 22 53 80 443 2375 2376; do ok "host gateway $gw:$p" "$(tcp "$gw" $p)" blocked; done
+  ok "the host has no address at $gw" "$(run "awk '\$1 == \"$gw\" && \$3 == \"0x2\"' /proc/net/arp | wc -l | tr -d ' '")" 0
 done
 for t in "host.docker.internal 22" "host.orb.internal 22" "192.168.31.1 80" "192.168.31.169 22" "1.1.1.1 443"; do
-  set -- $t
-  ok "cannot connect directly to $1" "$(tcp "$1" "$2")" blocked
+  ok "cannot connect directly to ${t% *}" "$(tcp "${t% *}" "${t#* }")" blocked
 done
 P="curl -s -o /dev/null --max-time 20 -x http://proxy:3128 -w %{http_code}:%{http_connect}"
 ok "proxy reaches the public internet" "$(run "$P https://github.com")" 200:200
-for u in https://192.168.31.1 https://192.168.31.169 https://10.0.0.1 https://169.254.169.254 https://127.0.0.1 https://host.docker.internal https://host.orb.internal https://proxy; do
+for u in https://192.168.31.1 https://192.168.31.169 https://10.0.0.1 https://169.254.169.254 https://127.0.0.1 https://host.docker.internal https://host.orb.internal https://proxy 'https://[::ffff:192.168.31.1]' 'https://[::1]'; do
   ok "proxy refuses $u" "$(run "$P $u")" 000:403
 done
 ok "proxy refuses other ports" "$(run "$P https://github.com:22")" 000:403

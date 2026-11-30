@@ -1,48 +1,54 @@
-# Mac devbox (`ssh-4`)
+# n4: a devbox in containers
 
-A work container on the Mac (OrbStack), reached by ssh through its own
-Cloudflare tunnel behind Access (`../docs/fabric.md`). Three containers, all
-with no capabilities, no privilege gain and a read-only system:
+A work machine on someone's Docker (OrbStack today), reached by ssh through its
+own tunnel behind Access (`../../docs/fabric.md`). Four volumes hold its data;
+the rest is rebuilt from `../../images`.
 
 | Container | Networks | Job |
 |---|---|---|
-| `devbox` | `tunnel`, `inside` | sshd and work, as uid 1000; no sudo, no Docker socket, no Mac folders |
-| `cloudflared` | `tunnel`, `outside` | the `ssh-4` connector; the only one with the tunnel token |
+| `devbox` | `tunnel`, `inside` | sshd and work, as uid 1000 |
+| `cloudflared` | `tunnel`, `outside` | the `ssh-4` connector; the only one with the token |
 | `proxy` | `inside`, `outside` | the devbox's only way out: ports 80 and 443 on public addresses |
 
-`tunnel` and `inside` have no route out, so isolation does not depend on
-settings inside the devbox. `./check.sh` proves it.
+All three have no capabilities, no privilege gain and a read-only system; none
+has a folder of the host. `tunnel` and `inside` have no route out, so isolation
+does not depend on settings inside the devbox.
 
-## Start (on the Mac, from this folder)
+## Start
 
-    docker compose up -d --build devbox proxy
-    ./check.sh            # must end "== isolated"; otherwise stop here
-    ./put-token.sh        # paste the ssh-4 token (hidden); starts cloudflared
+    task n4:up
+    task n4:check       # must end "== isolated"
+    task n4:token       # paste the ssh-4 token (hidden); runs the check first
 
-Needs Docker 28 or later (`docker version`) for the isolated networks. The
-tunnel's route is `ssh://devbox:2222`. Log in with `ssh ssh-4` (`../jumpbox/`).
+Without Task: `docker compose up -d --build devbox proxy`, `./check.sh`,
+`./put-token.sh`, in this folder. Needs Docker 28 or later. The first start
+copies the system into the `nix` volume (about 15 seconds). The tunnel's route
+is `ssh://devbox:2222`.
 
-## What it does not do
+## Work in it
 
-- It reaches whatever public addresses the Mac can, through the Mac's own
-  network and its filter. A company service on a public name that trusts the
-  Mac's connection is therefore reachable; private addresses are not.
-- git works over HTTPS (`gh auth setup-git`), not ssh: the proxy allows only
-  web ports. Tools must honour `HTTPS_PROXY`, which every login has set.
-- No sudo: install tools in the home (mise), or add them to `devbox/Dockerfile`.
+Projects bring their tools with a flake (`use flake`) or mise; both work without
+root, through the proxy, which every login has in its environment. git works
+over HTTPS (`gh auth setup-git`), not ssh: the proxy passes web ports only.
+There is no sudo: a tool for every shell goes in `../../images/devbox`.
 
-## relay
+## As a relay worker
 
-relay's job sandbox (bubblewrap) needs namespaces and a fresh `/proc`, which
-the default settings refuse. `compose.relay.yaml` allows them. It removes the
-syscall filter, so a kernel bug is easier to reach; capabilities, root, the
-token and the networks stay as they are. Use it only while relay runs here:
+relay's job sandbox (bubblewrap) needs namespaces and a fresh `/proc`:
 
-    docker compose -f compose.yaml -f compose.relay.yaml up -d
-    ./check.sh
+    RELAY_WORKER=1 task n4:up
+    task n4:check
+
+This removes the syscall filter, so a kernel bug is easier to reach; the rest of
+the isolation stays. Use it only while relay runs here. `relay probe` must pass.
+
+## What it does not stop
+
+It reaches whatever public addresses its host can, through the host's network
+and any filter there. A service on a public name that trusts the host's
+connection is therefore reachable; private addresses are not.
 
 ## Change and remove
 
-Keys allowed in: `devbox/authorized_keys`, then `docker compose up -d --build`.
-The host key, home and workspaces are volumes and survive rebuilds. Remove
-everything, data and token included: `docker compose down -v`.
+Who may log in: `../../images/devbox/authorized_keys`, then `task n4:up`. Remove
+everything, data and token included: `docker compose down --volumes`.

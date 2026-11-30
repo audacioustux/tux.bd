@@ -1,0 +1,17 @@
+# yaml-language-server: $schema=https://taskfile.dev/schema.json
+# Node n1: run these on n1 itself.
+version: "3"
+
+tasks:
+  preview:
+    desc: Show which services a switch would touch, changing nothing
+    cmd: sudo nixos-rebuild dry-activate
+
+  switch:
+    desc: Apply the configuration
+    prompt: A changed devbox restarts and loses its Nix layer. Did `task n1:preview` look right?
+    cmd: sudo nixos-rebuild switch
+
+  token:
+    desc: "Place a tunnel's token and start its connector: task n1:token -- ssh-3"
+    cmd: sudo ../../roles/tunnel/put-token.sh {{.CLI_ARGS}}
