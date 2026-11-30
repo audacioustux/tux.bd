@@ -73,10 +73,12 @@ in
 
     # bubblewrap: relay's job sandbox. perf: hardware counters (the VM gets
     # the host CPU's PMU). mise: the tool manager projects and the developer's
-    # global tools (~/.config/mise) are declared in.
+    # global tools (~/.config/mise) are declared in. gh: git's credential
+    # helper for GitHub (`gh auth setup-git`).
     environment.systemPackages = with pkgs; [
       bubblewrap
       curl
+      gh
       git
       mise
       perf
