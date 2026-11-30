@@ -43,10 +43,14 @@ let
   };
 
   # The local mirror of an extra tunnel's routes (JSON is YAML to cloudflared).
-  ingressFile = name: ingress: pkgs.writeText "cloudflared-${name}.yml" (builtins.toJSON {
-    ingress = lib.mapAttrsToList (hostname: service: { inherit hostname service; }) ingress
-      ++ [ { service = "http_status:404"; } ];
-  });
+  # The first match wins, so wildcards come last.
+  ingressFile = name: ingress:
+    let
+      rule = hostname: route: { inherit hostname; } // (if builtins.isString route then { service = route; } else route);
+      sorted = lib.partition (lib.hasPrefix "*") (lib.attrNames ingress);
+    in pkgs.writeText "cloudflared-${name}.yml" (builtins.toJSON {
+      ingress = map (h: rule h ingress.${h}) (sorted.wrong ++ sorted.right) ++ [ { service = "http_status:404"; } ];
+    });
 in
 {
   options.tux.cloudflared = {
@@ -79,8 +83,11 @@ in
             description = "Localhost metrics port; 20241 is the main tunnel's.";
           };
           ingress = lib.mkOption {
-            type = lib.types.attrsOf lib.types.str;
-            description = "Hostname to service, mirroring the dashboard (which is authoritative).";
+            type = lib.types.attrsOf (lib.types.either lib.types.str lib.types.attrs);
+            description = ''
+              Hostname to service, or to a whole ingress rule (service and
+              originRequest), mirroring the dashboard (which is authoritative).
+            '';
           };
         };
       }));

@@ -137,6 +137,34 @@ let
         description = "A Docker daemon inside the devbox, with the developer in its group.";
       };
 
+      packages = mkOption {
+        type = types.listOf types.str;
+        default = [ ];
+        example = [ "postgresql_18" "redis" ];
+        description = ''
+          nixpkgs packages every shell in the devbox has. They come from the
+          host's store, so unlike `nix profile` they survive a restart.
+        '';
+      };
+
+      web = {
+        enable = lib.mkEnableOption "reaching the devbox's web servers by name (./web.nix)";
+        port = mkOption {
+          type = types.port;
+          description = "Host port (127.0.0.1) forwarded to the devbox's web proxy.";
+        };
+        domain = mkOption {
+          type = types.str;
+          example = "example.com";
+          description = "`dev-<port>.<domain>` is served from port <port> inside the devbox.";
+        };
+        denyPorts = mkOption {
+          type = types.listOf types.port;
+          default = [ 5432 6379 ];
+          description = "Ports in 3000-9999 never served: databases.";
+        };
+      };
+
       unsnapshottedPaths = mkOption {
         type = types.listOf types.str;
         default = [ ];
@@ -154,8 +182,8 @@ let
   vmFor = name: box: {
     autostart = true;
     config = {
-      imports = [ ./guest.nix ];
-      tux.devbox = { inherit (box) user uid authorizedKeys docker; };
+      imports = [ ./guest.nix ./web.nix ];
+      tux.devbox = { inherit (box) user uid authorizedKeys docker packages web; };
 
       # The host's kernel, so the devbox has the same io_uring and eBPF features.
       boot.kernelPackages = config.boot.kernelPackages;
@@ -166,9 +194,10 @@ let
         mem = box.memory;
 
         # User-mode networking: outbound access with no host network setup.
-        # Inbound, only sshd, and only from the host itself.
+        # Inbound, only sshd and the web proxy, and only from the host itself.
         interfaces = [ { type = "user"; id = "usernet"; mac = "02:00:00:00:00:01"; } ];
-        forwardPorts = [ { from = "host"; host.address = "127.0.0.1"; host.port = box.sshPort; guest.port = 22; } ];
+        forwardPorts = [ { from = "host"; host.address = "127.0.0.1"; host.port = box.sshPort; guest.port = 22; } ]
+          ++ lib.optional box.web.enable { from = "host"; host.address = "127.0.0.1"; host.port = box.web.port; guest.port = 8088; };
 
         shares = [
           { proto = "virtiofs"; tag = "ro-store"; source = "/nix/store"; mountPoint = "/nix/.ro-store"; posixAcl = false; }

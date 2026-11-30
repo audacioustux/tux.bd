@@ -160,6 +160,28 @@ Each phase starts on the owner's go-ahead.
   old devbox.nobinalo.com. Its private route 192.168.215.0/24 was deleted.
   Rotate its token before use. No proxy around the employer's filter, by the laptop or otherwise.
 
+## Web servers on the devbox (written 2026-11-30, off)
+
+`dev-<port>.audacioustux.com` reaches a web server in devbox `main` through the
+`ssh-3` tunnel. To turn it on, in this order:
+
+1. Place `ssh-3`'s token (above).
+2. Access application `dev`: `dev-*.audacioustux.com`, the owner-only policy,
+   24 hours. Note its Application Audience (AUD) tag.
+3. On tunnel `ssh-3`, after its other routes: `*.audacioustux.com` ->
+   `http://localhost:2280`, with "Protect with Access" set to that application.
+   Names with their own DNS record (`www`, `ssh-<n>`) keep it; every other name
+   then reaches the connector, which refuses it without that Access login.
+4. In `features.local.nix`, uncomment the three lines in the example (wildcard
+   ingress with the AUD tag, `packages`, `web`); switch at a stopping point,
+   because the devbox restarts.
+
+Tested 2026-11-30 without turning it on: with it off, the devbox's system is
+unchanged; the proxy serves an allowed port with Host `localhost:<port>` and
+answers 404 for databases, ports outside 3000-9999 and look-alike names;
+cloudflared matches `ssh-3` before the wildcard. Not tested: Access, live reload
+(websockets), and the forwarded port itself.
+
 ## Dashboard work (the owner, or an agent in the dashboard)
 
 Per phase: create or rename the tunnel; add the public hostname route

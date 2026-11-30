@@ -43,6 +43,8 @@ particular:
   profile install`: nix-direnv notices its cached shell is gone and rebuilds
   it, from the binary cache, on the first `cd` after a restart. A profile
   would be left pointing at deleted paths.
+  Tools every shell needs go in `packages` of the devbox's entry: they come
+  from the host's store, so a restart keeps them.
 
 Restarting or rebuilding a devbox never touches the datasets. The datasets
 service only creates what is missing.
@@ -83,6 +85,15 @@ inside it first. Its data stays.
   `resize2fs vm/var.img`, and set `varSize` to match.
 - **Remove a devbox.** Remove its entry and switch. Its datasets stay until you
   `zfs destroy -r rpool/safe/devbox/<name>` (and `rpool/local/devbox/<name>`).
+
+## Web servers by name
+
+With `web` on, `https://dev-5199.<domain>` is port 5199 inside the devbox, for
+ports 3000-9999 except `denyPorts`, after the Cloudflare Access login
+(`web.nix`; the dashboard side is in `../../docs/fabric.md`). Turning it on
+changes the devbox, so the next switch restarts it. Do the dashboard side first:
+the connector refuses requests without a valid Access login, but the Access app
+is what offers one.
 
 ## Rolling back
 

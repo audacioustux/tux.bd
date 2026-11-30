@@ -11,6 +11,11 @@
     cloudflared.extraTunnels.ssh-3 = {
       metricsPort = 20242;
       ingress."ssh-3.audacioustux.com" = "ssh://localhost:2222";
+      # With devboxes.main.web below. audTag: the Access app's, from its overview.
+      # ingress."*.audacioustux.com" = {
+      #   service = "http://localhost:2280";
+      #   originRequest.access = { required = true; teamName = "<team>"; audTag = [ "<tag>" ]; };
+      # };
     };
 
     # Single-node Docker Swarm + k8swalski stack.
@@ -31,6 +36,9 @@
       vcpu = 6;        # of 8
       memory = 6144;   # MiB, of 11.5 GiB; the ZFS cache is capped to leave room
       docker = true;   # multi-node simulations
+      # Turning either on changes the devbox, so it restarts on the next switch.
+      # packages = [ "go-task" "jq" "nodejs_22" "postgresql_18" "redis" "zellij" "zoxide" ];
+      # web = { enable = true; port = 2280; domain = "audacioustux.com"; };
       # relay creates and deletes tens of GB of clones a day; ~/.cache holds
       # rebuilt caches (sccache, Nix, mise downloads) that churn on every build.
       unsnapshottedPaths = [ ".local/share/relay" ".cache" ];

@@ -17,6 +17,7 @@ in
     uid = lib.mkOption { type = int; };
     authorizedKeys = lib.mkOption { type = listOf str; };
     docker = lib.mkOption { type = bool; };
+    packages = lib.mkOption { type = listOf str; };
   };
 
   config = {
@@ -88,6 +89,6 @@ in
       mise
       perf
       rsync
-    ];
+    ] ++ map (name: pkgs.${name}) cfg.packages;
   };
 }
