@@ -1,0 +1,8 @@
+# Only for relay: lets its job sandbox (bubblewrap) make namespaces and a fresh
+# /proc inside the devbox. Looser than compose.yaml: no syscall filter and an
+# unmasked /proc, but still no capabilities, no root and no Mac folders.
+#   docker compose -f compose.yaml -f compose.relay.yaml up -d
+services:
+  devbox:
+    # added to no-new-privileges, which stays (Compose merges this list)
+    security_opt: ["seccomp=unconfined", "systempaths=unconfined"]

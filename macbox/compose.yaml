@@ -1,0 +1,56 @@
+# The Mac devbox (ssh-4) on OrbStack. See README.md.
+#
+#   cloudflared ──(tunnel)── devbox ──(inside)── proxy ──(outside)── internet
+#
+# `tunnel` and `inside` have no route out. The devbox is only on those, so it
+# reaches the internet through the proxy or not at all; the proxy refuses
+# private addresses. Only cloudflared holds the tunnel token.
+name: macbox
+
+x-locked: &locked
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+services:
+  devbox:
+    <<: *locked
+    build: devbox
+    hostname: macbox
+    networks: [tunnel, inside]
+    # an isolated bridge still gives the host an IPv6 link-local address
+    sysctls: { net.ipv6.conf.all.disable_ipv6: 1, net.ipv6.conf.default.disable_ipv6: 1 }
+    volumes:
+      - home:/home/vscode
+      - workspaces:/workspaces
+    tmpfs: ["/tmp:exec,mode=1777", /run]
+    mem_limit: 6g
+    cpus: 4
+    pids_limit: 4096
+
+  cloudflared:
+    <<: *locked
+    image: cloudflare/cloudflared:2026.11.0@sha256:b94b96edf2c9c4360f8879c8580cfaa99077f19c849ec595ca2f711b27d4f344
+    # metrics on loopback: they include debug endpoints the devbox must not reach
+    command: tunnel --no-autoupdate --metrics 127.0.0.1:20241 run --token-file /token/token
+    networks: [tunnel, outside]
+    volumes:
+      - token:/token:ro
+
+  proxy:
+    <<: *locked
+    build: proxy
+    networks: [inside, outside]
+    tmpfs: ["/tmp", "/run", "/var/cache/squid:uid=31,gid=31", "/var/log/squid:uid=31,gid=31"]
+
+networks:
+  # isolated: not even the host has an address on these (Docker 28 or later)
+  tunnel: { internal: true, driver_opts: { com.docker.network.bridge.gateway_mode_ipv4: isolated } }
+  inside: { internal: true, driver_opts: { com.docker.network.bridge.gateway_mode_ipv4: isolated } }
+  outside: {}
+
+volumes:
+  home:
+  workspaces:
+  token:

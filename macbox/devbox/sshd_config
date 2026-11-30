@@ -1,0 +1,14 @@
+Port 2222
+HostKey /home/vscode/.macbox/ssh_host_ed25519_key
+PidFile none
+UsePAM no
+AllowUsers vscode
+AuthorizedKeysFile /etc/macbox/authorized_keys
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin no
+# A login box, not a way into its networks.
+DisableForwarding yes
+Subsystem sftp internal-sftp
+# The only way out is the proxy (../compose.yaml).
+SetEnv HTTP_PROXY=http://proxy:3128 HTTPS_PROXY=http://proxy:3128 http_proxy=http://proxy:3128 https_proxy=http://proxy:3128 NO_PROXY=localhost,127.0.0.1 LANG=C.UTF-8
