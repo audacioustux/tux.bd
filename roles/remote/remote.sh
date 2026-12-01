@@ -36,7 +36,7 @@ git_=(env GIT_INDEX_FILE="$work/index" GIT_OBJECT_DIRECTORY="$work/objects"
   GIT_ALTERNATE_OBJECT_DIRECTORIES="$(git rev-parse --path-format=absolute --git-path objects)"
   GIT_AUTHOR_NAME=remote GIT_AUTHOR_EMAIL=remote GIT_AUTHOR_DATE='@0 +0000'
   GIT_COMMITTER_NAME=remote GIT_COMMITTER_EMAIL=remote GIT_COMMITTER_DATE='@0 +0000' git -c gc.auto=0
-  -c push.followTags=false -c push.recurseSubmodules=no)
+  -c push.followTags=false -c push.recurseSubmodules=no -c advice.addEmbeddedRepo=false)
 mkdir "$work/objects"
 cp "$(git rev-parse --git-path index)" "$work/index"
 "${git_[@]}" add --all -- . ':(exclude,glob)**/.env*' ':(exclude,glob)**/.env*/**'
