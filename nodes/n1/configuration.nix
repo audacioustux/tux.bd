@@ -35,6 +35,7 @@ in {
     ./machine.local.nix       # gitignored — see machine.local.nix.example
     ../../roles/tunnel
     ../../roles/ci-runner
+    ../../roles/account
     ../../roles/devbox
     ../../roles/backup-sender
     ../../roles/relay-host
