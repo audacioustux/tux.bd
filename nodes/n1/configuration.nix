@@ -229,6 +229,7 @@ in {
     extraGroups  = [ "wheel" "networkmanager" "docker" ];
     # hashedPassword in machine.local.nix (gitignored)
     openssh.authorizedKeys.keys = [
+      "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMCFlZpmHLOhrB/CqqoyE7JrBsHHLngV9gBmAxgCYwR1 jumpbox 2026-12-01"
       "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEXWBoJfED5lM/FJUoGLxUqAac/NWCQymTCaGeaiWNjv"
     ];
   };
