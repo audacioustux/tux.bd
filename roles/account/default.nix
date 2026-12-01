@@ -7,6 +7,7 @@ let
   accounts = config.tux.accounts;
   each = f: lib.mapAttrsToList f accounts;
   zfs = "${config.boot.zfs.package}/bin/zfs";
+  packing = lib.filterAttrs (_: box: box.packRepositories != [ ]) accounts;
 
   # Same retention as rpool/safe/home.
   snapshotPolicy = { hourly = 24; daily = 14; monthly = 3; autosnap = true; autoprune = true; };
@@ -56,6 +57,16 @@ let
         type = types.listOf types.str;
         default = [ ];
         description = "nixpkgs packages in the account's shells. Projects bring theirs with a flake or mise.";
+      };
+
+      packRepositories = mkOption {
+        type = types.listOf types.path;
+        default = [ ];
+        description = ''
+          Git repositories packed at night, when the machine is idle, instead of by
+          git's own gc (turned off in them). Only packing: nothing is deleted, so
+          clones that borrow their objects are safe.
+        '';
       };
 
       web = {
@@ -116,19 +127,41 @@ in
     networking.firewall.extraCommands = localRules "-A";
     networking.firewall.extraStopCommands = lib.replaceStrings [ "\n" ] [ " 2>/dev/null || true\n" ] (localRules "-D");
 
-    systemd.services.account-datasets = {
-      description = "Ensure the accounts' ZFS datasets exist";
-      wantedBy = [ "multi-user.target" ];
-      after = [ "zfs.target" ];
-      before = [ "sshd.service" "systemd-logind.service" ];
-      serviceConfig = { Type = "oneshot"; RemainAfterExit = true; };
-      script = lib.concatStrings (each (name: box: lib.concatStrings (lib.mapAttrsToList (dataset: d: ''
-        if ! ${zfs} list ${dataset} >/dev/null 2>&1; then
-          ${zfs} create -p -o mountpoint=${d.mountpoint} ${dataset}
-          chown ${name}:${name} ${d.mountpoint}
+    systemd.services = lib.mapAttrs' (name: box: lib.nameValuePair "git-pack-${name}" {
+      description = "Pack ${name}'s git repositories";
+      # not while others want the CPU
+      unitConfig.ConditionCPUPressure = "user.slice:10%/1min";
+      path = [ pkgs.git ];
+      serviceConfig = { Type = "oneshot"; User = name; CPUSchedulingPolicy = "idle"; IOSchedulingClass = "idle"; Nice = 19; TimeoutStartSec = "1h"; };
+      script = lib.concatMapStrings (repo: ''
+        if [ -d ${repo}/.git ]; then
+          git -C ${repo} config gc.auto 0
+          git -C ${repo} config maintenance.auto false
+          git -C ${repo} maintenance run --quiet --task=loose-objects
+          git -C ${repo} -c core.multiPackIndex=true maintenance run --quiet --task=incremental-repack
+          git -C ${repo} count-objects -v 2>/dev/null | grep -E "^(count|packs)" || true
         fi
-      '') box.datasets)));
+      '') box.packRepositories;
+    }) packing // {
+      account-datasets = {
+        description = "Ensure the accounts' ZFS datasets exist";
+        wantedBy = [ "multi-user.target" ];
+        after = [ "zfs.target" ];
+        before = [ "sshd.service" "systemd-logind.service" ];
+        serviceConfig = { Type = "oneshot"; RemainAfterExit = true; };
+        script = lib.concatStrings (each (name: box: lib.concatStrings (lib.mapAttrsToList (dataset: d: ''
+          if ! ${zfs} list ${dataset} >/dev/null 2>&1; then
+            ${zfs} create -p -o mountpoint=${d.mountpoint} ${dataset}
+            chown ${name}:${name} ${d.mountpoint}
+          fi
+        '') box.datasets)));
+      };
     };
+
+    systemd.timers = lib.mapAttrs' (name: _: lib.nameValuePair "git-pack-${name}" {
+      wantedBy = [ "timers.target" ];
+      timerConfig = { OnCalendar = "04:30"; RandomizedDelaySec = "20min"; };
+    }) packing;
 
     services.sanoid.datasets = lib.mkMerge (each (_: box: lib.genAttrs (snapshotted box) (_: snapshotPolicy)));
     tux.backup.datasets = lib.concatLists (each (_: snapshotted));
