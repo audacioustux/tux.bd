@@ -1,51 +1,50 @@
-# The machines the jumpbox reaches (../docs/fabric.md): each through its own
-# Cloudflare tunnel, ssh-<n>.audacioustux.com, behind Cloudflare Access. The
-# first use of each prints an Access sign-in link. Host keys are pinned in
-# /etc/ssh/ssh_known_hosts (ssh_known_hosts here).
+# The machines the jumpbox reaches (../../docs/fabric.md), one name each. At home
+# the machine itself answers; elsewhere its Cloudflare tunnel, whose first use
+# prints an Access sign-in link. Whichever it is, the host key is the same and
+# pinned in /etc/ssh/ssh_known_hosts, by name.
 
-Host ssh-1 laptop
-  HostName ssh-1.audacioustux.com
-  User audacioustux
-
-Host ssh-2
-  HostName ssh-2.audacioustux.com
-  User adventor
-  StrictHostKeyChecking accept-new   # its key is not pinned yet
-
-Host ssh-3 devbox
-  HostName ssh-3.audacioustux.com
-  User vscode
-
-Host ssh-4 macbox
-  HostName ssh-4.audacioustux.com
-  User vscode
-  StrictHostKeyChecking accept-new   # not built yet
-
-Host ssh-5 imac
-  HostName ssh-5.audacioustux.com
-  User audacioustux
-
-# At home, when Cloudflare or the internet is down: direct and key-only.
-Host laptop-lan
+Match originalhost laptop,dev exec "at-home 192.168.31.169"
   HostName 192.168.31.169
-  User audacioustux
-
-Host devbox-lan
-  HostName localhost
-  Port 2222
-  User vscode
-  ProxyJump laptop-lan
-  HostKeyAlias ssh-3.audacioustux.com
-
-Host imac-lan
+Match originalhost imac exec "at-home 192.168.31.220"
   HostName 192.168.31.220
+
+# the laptop's administrator
+Host laptop
+  HostName ssh-1.audacioustux.com
+  HostKeyAlias laptop
   User audacioustux
+# the laptop's account for work
+Host dev
+  HostName ssh-3.audacioustux.com
+  HostKeyAlias laptop
+  User dev
+Host imac
+  HostName ssh-5.audacioustux.com
+  HostKeyAlias imac
+  User audacioustux
+Host mini
+  HostName ssh-2.audacioustux.com
+  HostKeyAlias mini
+  User adventor
+Host n4
+  HostName ssh-4.audacioustux.com
+  HostKeyAlias n4
+  User vscode
+Host ci
+  HostName 5.189.139.202
+  HostKeyAlias ci
+  User root
 
 Match host *.audacioustux.com
   ProxyCommand cloudflared access ssh --hostname %h
 
 Host *
   IdentityFile ~/.ssh/id_ed25519
+  IdentitiesOnly yes
+  AddKeysToAgent 8h
   StrictHostKeyChecking yes
+  UserKnownHostsFile none
+  GlobalKnownHostsFile /etc/ssh/ssh_known_hosts
+  ForwardAgent no
   ServerAliveInterval 30
   ServerAliveCountMax 6

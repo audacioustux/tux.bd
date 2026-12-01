@@ -1,15 +1,27 @@
-# The jumpbox on the Mac (OrbStack). From this folder: docker compose up -d --build
+# The jumpbox, on whatever Docker the owner sits at. See README.md.
+name: jumpbox
 services:
   jumpbox:
-    build: .
-    container_name: jumpbox
+    build:
+      context: ..
+      args: { IMAGE: jumpbox }
     hostname: jumpbox
     restart: unless-stopped
+    init: true
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    tmpfs: [/tmp]
+    environment:
+      HOME: /home/jump
+      PATH: /bin
+      SSH_AUTH_SOCK: /run/agent
+      SSL_CERT_FILE: /etc/ssl/certs/ca-certificates.crt
+      PS1: 'jumpbox:\w\$ '
+    working_dir: /home/jump
+    tmpfs: ["/tmp", "/run:uid=1000,gid=1000,mode=700"]
+    mem_limit: 512m
+    pids_limit: 256
     volumes:
-      - home:/home/jump   # the key and known_hosts; kept across rebuilds
+      - home:/home/jump # the key and the Access sign-ins; nothing else is kept
 volumes:
   home:

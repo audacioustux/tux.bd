@@ -1,43 +1,39 @@
 # Jumpbox
 
-A tiny container on the Mac whose only job is reaching the other machines,
-each through its own Cloudflare tunnel behind Access (`../docs/fabric.md`):
-`ssh-1` laptop, `ssh-2` Mac mini, `ssh-3` devbox, `ssh-4` Mac devbox, `ssh-5`
-iMac. It holds an ssh client, cloudflared, the host list (`ssh_config`, with
-direct `*-lan` entries as the fallback at home) and the pinned host keys
-(`ssh_known_hosts`). Its own key is made on first start and kept in the
-`home` volume, never in the image or this repo.
+A small container whose only job is reaching the owner's machines, so that the
+computer it runs on holds no key to them. It has an ssh client, cloudflared, the
+list of machines (`ssh_config`) and their pinned host keys (`ssh_known_hosts`).
+Its key is made once, with a passphrase, and stays in its volume; an ssh agent
+keeps it in memory for eight hours. It shares no folder and no network with
+`n4`, which runs agents' code and must never hold a key.
 
 ## Start
 
-On the Mac (OrbStack), from this folder:
+From this folder:
 
     docker compose up -d --build
-    docker logs jumpbox            # shows the new public key, the first time
-    docker exec -it jumpbox ssh-keygen -p -f .ssh/id_ed25519   # set a passphrase on it
+    docker compose exec jumpbox keygen     # asks for a passphrase, prints the public key
+
+Allow that public key on each machine (below), once.
 
 ## Use
 
-    docker exec -it jumpbox ssh laptop     # or ssh-1; likewise ssh-2, devbox, macbox, imac
-    docker exec -it jumpbox ssh devbox-lan # at home, without Cloudflare
+    docker compose exec jumpbox ssh laptop     # or dev, imac, mini, n4, ci
+    docker compose exec jumpbox bash
 
-The first connection to each prints a Cloudflare Access link: open it, sign in
-(the owner's email), and the session lasts as long as its policy says.
-    docker exec -it jumpbox sh     # a shell inside, for anything else
+At home it connects directly; elsewhere, and always for `mini` and `n4`, through
+Cloudflare: the first use prints a sign-in link to open in any browser.
 
 ## Allow its key
 
-Once per machine, add the public key (`docker exec jumpbox cat .ssh/id_ed25519.pub`):
-
-- laptop: `~/.ssh/authorized_keys` of audacioustux;
-- devbox: `authorizedKeys` of the devbox in the laptop's `nixos/features.local.nix`;
-- iMac: `~/.ssh/authorized_keys` of audacioustux;
-- Mac mini (user adventor): that machine's `~/.ssh/authorized_keys`.
-
-The `ssh-<n>` hostnames exist once their phase of `../docs/fabric.md` is done.
+| Machine | Where |
+|---|---|
+| laptop | `users.users.audacioustux.openssh.authorizedKeys` in `../../nodes/n1/configuration.nix` |
+| dev | `tux.accounts.dev.authorizedKeys` in n1's `features.local.nix` |
+| n4 | `../devbox/authorized_keys`, then rebuild n4 |
+| imac, mini, ci | that account's `~/.ssh/authorized_keys` |
 
 ## Change
 
-Add or change a host in `ssh_config` (and its key in `ssh_known_hosts`), then
-`docker compose up -d --build`. The key and known_hosts in the volume stay.
-Remove everything, key included: `docker compose down -v`.
+A machine: edit `ssh_config` and `ssh_known_hosts`, then `docker compose up -d
+--build`. Remove everything, key included: `docker compose down --volumes`.

@@ -9,6 +9,7 @@
       in {
         devbox = pkgs.callPackage ./devbox { };
         proxy = pkgs.callPackage ./proxy { };
+        jumpbox = pkgs.callPackage ./jumpbox { };
       });
   };
 }
