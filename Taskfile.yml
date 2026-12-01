@@ -15,4 +15,9 @@ tasks:
 
   lint:
     desc: Check every script with ShellCheck
-    cmd: shellcheck $(git ls-files '*.sh')
+    cmd: shellcheck $(git ls-files '*.sh' 'images/devbox/hooks/*')
+
+  test:
+    desc: Test `remote`, both halves (about two minutes)
+    dir: roles/remote
+    cmd: python3 -W ignore -m unittest test_remote

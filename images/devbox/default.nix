@@ -9,8 +9,11 @@ let
     gnugrep gnused gnutar gzip jq less man mise nix nix-direnv openssh patch procps ripgrep
     rsync unzip util-linux which xz zellij zoxide zsh
   ];
-  # ../../roles/remote: what its key may run here, and the only thing.
-  remote-serve = pkgs.writeShellScriptBin "remote-serve" (builtins.readFile ./remote-serve.sh);
+  # ../../roles/remote: what its key may run here, and the only thing. Isolated
+  # (-I) from Python files and settings that a run could leave in the home.
+  remote-serve = pkgs.writeShellScriptBin "remote-serve" ''
+    exec ${pkgs.python3}/bin/python3 -I ${pkgs.replaceVars ./remote-serve.py { hooks = ./hooks; }}
+  '';
   env = buildEnv {
     name = "devbox-env";
     paths = tools ++ [ remote-serve ];
@@ -18,9 +21,16 @@ let
     ignoreCollisions = true;
   };
 
-  # Prebuilt programs (Claude Code, Bun, mise's tools) expect a standard Linux
-  # loader; nix-ld provides it, as it does on the laptop's devbox.
-  ldLibraries = lib.makeLibraryPath (with pkgs; [ stdenv.cc.cc zlib openssl ]);
+  # Prebuilt programs (Bun, mise's tools) expect a standard Linux loader; nix-ld
+  # provides it. Its libraries are where it looks without any environment, so a
+  # program started with a clean one works too.
+  ldLibraries = pkgs.runCommand "nix-ld-libraries" { } ''
+    mkdir -p $out/lib
+    for d in ${lib.concatStringsSep " " (map (p: "${lib.getLib p}/lib") (with pkgs; [ stdenv.cc.cc zlib openssl ]))}; do
+      for f in $d/*.so*; do ln -sf $f $out/lib/; done
+    done
+    ln -s ${lib.fileContents "${pkgs.stdenv.cc}/nix-support/dynamic-linker"} $out/lib/ld.so
+  '';
   loader = { aarch64-linux = "/lib/ld-linux-aarch64.so.1"; x86_64-linux = "/lib64/ld-linux-x86-64.so.2"; }
     .${pkgs.stdenv.hostPlatform.system};
 
@@ -34,8 +44,6 @@ let
     LANG = "C.UTF-8";
     SSL_CERT_FILE = "/etc/ssl/certs/ca-bundle.crt";
     NIX_SSL_CERT_FILE = "/etc/ssl/certs/ca-bundle.crt";
-    NIX_LD = lib.fileContents "${pkgs.stdenv.cc}/nix-support/dynamic-linker";
-    NIX_LD_LIBRARY_PATH = ldLibraries;
     PATH = "/home/vscode/.local/bin:/home/vscode/.nix-profile/bin:/bin";
   };
 
@@ -76,12 +84,16 @@ let
     ln -s ${env} $out/env
     ln -s ${entrypoint} $out/entrypoint
     ln -s ${pkgs.nix-ld}/libexec/nix-ld $out/nix-ld
+    ln -s ${ldLibraries} $out/nix-ld-libraries
     ln -s ${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt $out/ca-bundle.crt
   '';
   closure = closureInfo { rootPaths = [ system ]; };
 in
 runCommand "devbox-image" { } ''
-  mkdir -p $out/{etc/nix,etc/ssl/certs,etc/devbox,usr/bin,system,tmp,run,root} $out$(dirname ${loader})
+  mkdir -p $out/{etc/nix,etc/ssl/certs,etc/devbox,usr/bin,system,tmp,root} $out$(dirname ${loader})
+  # where nix-ld looks on its own
+  mkdir -p $out/run/current-system/sw/share/nix-ld
+  ln -s ${system}/nix-ld-libraries/lib $out/run/current-system/sw/share/nix-ld/lib
   cp ${pkgsStatic.busybox}/bin/busybox $out/busybox
   cp ${./init.sh} $out/init
   cp ${closure}/registration $out/system/registration

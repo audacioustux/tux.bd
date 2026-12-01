@@ -36,7 +36,8 @@ There is no sudo: a tool for every shell goes in `../../images/devbox`.
 
 Jobs on the laptop's devbox send heavy commands here with `remote`
 (`../../roles/remote`). They hold a key that can do only that; nothing here is
-signed in to anything.
+signed in to anything. How many run side by side: `task n4:slots -- 2`, or write
+the number to `~/.config/remote/slots` in the devbox; no restart.
 
 ## What it does not stop
 

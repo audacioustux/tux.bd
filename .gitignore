@@ -18,3 +18,4 @@
 # Local secrets (passphrases, tokens, keys)
 secrets/
 *.passphrase
+__pycache__/

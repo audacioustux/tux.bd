@@ -1,0 +1,350 @@
+#!/usr/bin/env python3
+"""remote [OPTIONS] COMMAND [ARGUMENT...]
+
+Runs a command on another machine, in a copy of this repository's files. Output
+and exit code come back; files it makes do not.
+
+  -t SECONDS      stop it after this long (default 3600)
+  -m SIZE         memory it needs, such as 6G or 800M (default 4G)
+  -x              alone on the machine
+  --wait SECONDS  give up after waiting this long for a place (default 600)
+  --commit        exactly HEAD: refuse if a tracked file is changed
+  --untracked     send new files too, those git does not ignore
+  --tracked-only  leave new files out
+  --status        what runs and waits there
+  -h, --help
+
+New files that are not ignored need one of the last two choices: a forgotten test
+must not pass by being left out, nor a draft travel by accident. Tracked .env
+files, keys and dumps are never sent.
+
+Exit codes: the command's own, and 2 refused, 69 the machine was not reached or
+was lost, 75 still busy after --wait, 76 something was killed for memory while
+commands ran side by side, 124 past -t, 130 cancelled, 137 killed for memory. On
+2, 69, 75 and 76 the command gave no verdict. It never runs here instead.
+"""
+
+import contextlib
+import json
+import os
+import re
+import secrets
+import shlex
+import signal
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+HOME = Path(os.environ.get("REMOTE_HOME", Path.home() / ".local/share/remote"))  # key, known_hosts, address, PROJECT.sh
+RETRY = float(os.environ.get("REMOTE_RETRY", 50))  # seconds to come back in; the machine waits 60
+REFUSED, LOST, CANCELLED = 2, 69, 130
+
+EXAMPLES = r"\.env\.(example|sample|template|dist)$"
+PRIVATE = re.compile(r"(^|/)\.env($|\.)|\.(pem|key|p12|pfx|kdbx|dump)$|(^|/)id_(rsa|dsa|ecdsa|ed25519)$")
+
+
+class Stop(Exception):
+    def __init__(self, code, message=""):
+        self.code, self.message = code, message
+
+
+def say(text):
+    print(f"remote: {text}", file=sys.stderr, flush=True)
+
+
+def options(argv):
+    o = {"seconds": 3600, "mib": 4096, "exclusive": 0, "wait": 600, "new": None, "commit": False, "status": False}
+    args = list(argv)
+
+    def value(name):
+        if not args:
+            raise Stop(REFUSED, f"{name} needs a value")
+        return args.pop(0)
+
+    while args and args[0].startswith("-"):
+        a = args.pop(0)
+        if a == "--":
+            break
+        if a in ("-h", "--help"):
+            print(__doc__.strip())
+            raise Stop(0)
+        elif a in ("-t", "--wait"):
+            v = value(a)
+            if not re.fullmatch(r"[0-9]{1,5}", v) or (a == "-t" and int(v) == 0):
+                raise Stop(REFUSED, f"{a} {v}: seconds, please")
+            o["seconds" if a == "-t" else "wait"] = int(v)
+        elif a == "-m":
+            v = value(a)
+            m = re.fullmatch(r"([1-9][0-9]{0,5})([GM])", v)
+            if not m:
+                raise Stop(REFUSED, f"-m {v}: such as 6G or 800M, please")
+            o["mib"] = int(m[1]) << (10 if m[2] == "G" else 0)
+        elif a == "-x":
+            o["exclusive"] = 1
+        elif a == "--commit":
+            o["commit"] = True
+        elif a in ("--untracked", "--tracked-only"):
+            o["new"] = a
+        elif a == "--status":
+            o["status"] = True
+        else:
+            raise Stop(REFUSED, f"unknown option {a} (remote --help)")
+    if not args and not o["status"]:
+        print(__doc__.strip(), file=sys.stderr)
+        raise Stop(REFUSED)
+    return o, args
+
+
+def out(*args, **kw):
+    return subprocess.run(list(map(str, args)), check=True, capture_output=True, text=True, stdin=subprocess.DEVNULL, **kw).stdout.strip()
+
+
+def few(names):
+    return ", ".join(names[:5]) + (f" and {len(names) - 5} more" if len(names) > 5 else "")
+
+
+class Machine:
+    """ssh to the machine, over one connection as long as that lives."""
+
+    def __init__(self, work):
+        address, port = (HOME / "address").read_text().split()
+        self.address, self.control = address, work / "ssh"
+        self.options = ["-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-i", str(HOME / "key"), "-o", f"UserKnownHostsFile={HOME / 'known_hosts'}", "-o", "HostKeyAlias=remote"]
+        self.options += ["-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=20", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3", "-o", "LogLevel=ERROR", "-F", "none", "-p", port]
+        self.master = None
+
+    def ssh(self, *more):
+        return ["ssh", *self.options, "-o", f"ControlPath={self.control}", "-o", "ControlMaster=no", *more]
+
+    def connect(self):
+        """One connection for all that follows; without it each makes its own."""
+        self.close()
+        self.master = subprocess.Popen(["ssh", *self.options, "-o", f"ControlPath={self.control}", "-M", "-N", self.address], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        end = time.monotonic() + 25
+        while time.monotonic() < end and self.master.poll() is None and not self.control.exists():
+            time.sleep(0.05)
+
+    def close(self):
+        if self.master:
+            self.master.terminate()
+            self.master.wait()
+        with contextlib.suppress(FileNotFoundError):
+            self.control.unlink()
+
+    def again(self, what, attempt):
+        """`attempt` until it works, for a while: Wi-Fi drops."""
+        end, pause, error = time.monotonic() + RETRY, 1, ""
+        while True:
+            r = attempt()
+            if r.returncode == 0:
+                return r.stdout
+            error = (r.stderr or "").strip().splitlines()[-1:] or [f"ssh ended with {r.returncode}"]
+            text = r.stderr or ""
+            if "Permission denied" in text or "Host key verification failed" in text:
+                raise Stop(LOST, f"the machine does not let this key in, or is another one ({error[0]}); nothing ran")
+            raced = "cannot lock ref" in text or "already exists" in text or "failed to update ref" in text  # somebody sends the same
+            if r.returncode != 255 and not raced and "Could not read from remote repository" not in text:
+                raise Stop(REFUSED, f"{what}: {error[0]}")
+            if time.monotonic() > end:
+                raise Stop(LOST, f"cannot reach the machine ({error[0]}); nothing ran")
+            time.sleep(pause)
+            if not raced:
+                pause = min(pause * 2, 10)
+                self.connect()
+
+    def ask(self, request):
+        return self.again(request.split()[0], lambda: subprocess.run([*self.ssh(self.address), request], capture_output=True, text=True, stdin=subprocess.DEVNULL))
+
+
+def snapshot(o, work):
+    """The files to send, as a commit on a starting point, in a store of their own:
+    nothing in this repository changes, and a read-only one works."""
+    if o["commit"] and out("git", "status", "--porcelain", "--untracked-files=no"):
+        raise Stop(REFUSED, "--commit, but tracked files are changed")
+    new = [n for n in out("git", "ls-files", "--others", "--exclude-standard", "-z").split("\0") if n]
+    if new and not o["new"]:
+        raise Stop(REFUSED, f"{len(new)} new files are neither committed nor ignored ({few(new)}): commit them, or say --untracked or --tracked-only")
+    env = os.environ | {
+        "GIT_INDEX_FILE": str(work / "index"),
+        "GIT_OBJECT_DIRECTORY": str(work / "objects"),
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES": out("git", "rev-parse", "--path-format=absolute", "--git-path", "objects"),
+    }
+    for who in ("AUTHOR", "COMMITTER"):  # the same commit in every clone
+        env |= {f"GIT_{who}_NAME": "remote", f"GIT_{who}_EMAIL": "remote", f"GIT_{who}_DATE": "@0 +0000"}
+    (work / "objects").mkdir()
+    git = ["git", "-c", "gc.auto=0", "-c", "core.hooksPath=/dev/null", "-c", "push.followTags=false", "-c", "push.recurseSubmodules=no", "-c", "advice.addEmbeddedRepo=false"]
+    index = Path(out("git", "rev-parse", "--path-format=absolute", "--git-path", "index"))
+    if o["commit"] or not index.exists():
+        out(*git, "read-tree", "HEAD", env=env)
+    else:
+        (work / "index").write_bytes(index.read_bytes())
+        out(*git, "add", "--update" if o["new"] == "--tracked-only" else "--all", "--", ".", env=env)
+    private = [n for n in out(*git, "ls-files", "-z", env=env).split("\0") if PRIVATE.search(n) and not re.search(EXAMPLES, n)]
+    if private:
+        raise Stop(REFUSED, f"not sending what looks private: {few(private)}")
+    tree = out(*git, "write-tree", env=env)
+    try:
+        start = out("git", "merge-base", "HEAD", "refs/remotes/origin/main")
+    except subprocess.CalledProcessError:
+        start = out("git", "rev-parse", "HEAD")
+
+    def base(commit):  # no history and no dates, so every clone makes the same one
+        return out(*git, "commit-tree", f"{commit}^{{tree}}", "-m", "base", env=env)
+
+    commit = out(*git, "commit-tree", tree, "-p", base(start), "-m", "snapshot", env=env)
+    head = out("git", "rev-parse", "--short=12", "HEAD")
+    label = head + ("" if tree == out("git", "rev-parse", "HEAD^{tree}") else "+changes")
+    return {"git": git, "env": env, "base": base, "start": start, "commit": commit, "tree": tree, "label": label}
+
+
+def send(machine, s, id):
+    # Starting points that are there already save sending their files again.
+    for name in machine.ask("bases").split():
+        with contextlib.suppress(subprocess.CalledProcessError):
+            s["base"](name.rpartition("/")[2].partition("-")[2])
+    when = out("git", "show", "-s", "--format=%ct", s["start"])
+    base = s["base"](s["start"])
+    env = s["env"] | {"GIT_SSH_COMMAND": shlex.join(machine.ssh()), "GIT_SSH_VARIANT": "ssh"}
+    refs = [f"{base}:refs/bases/{when}-{s['start']}", f"{s['commit']}:refs/runs/{id}"]
+    push = [*s["git"], "push", "-q", "--no-verify", f"ssh://{machine.address}/repo", *refs]
+    machine.again("sending the files", lambda: subprocess.run(push, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL))
+    return base
+
+
+class Caller:
+    """Listens to one run, and comes back to it when the connection drops."""
+
+    def __init__(self, machine, id, request, script):
+        self.machine, self.id, self.request, self.script = machine, id, request, script
+        self.seen = {b"o": 0, b"e": 0, b"m": 0}
+        self.p = None
+        self.stopping = False
+
+    def listen(self):
+        heard = time.monotonic()
+        started = False
+        while not self.stopping:
+            if started:
+                request, first = f"attach {self.id} {self.seen[b'o']} {self.seen[b'e']}", b""
+            else:
+                request, first = self.request, self.script
+            self.p = p = subprocess.Popen([*self.machine.ssh(self.machine.address), request], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            errors = []
+            threading.Thread(target=lambda f=p.stderr, e=errors: e.extend(f.read().decode(errors="replace").strip().splitlines()[-1:]), daemon=True).start()
+            notes = 0
+            try:
+                p.stdin.write(first)
+                p.stdin.flush()
+                while head := self.read(5):
+                    kind, size = head[:1], struct.unpack(">I", head[1:])[0]
+                    data = self.read(size) if size else b""
+                    if data is None:
+                        break
+                    heard, started = time.monotonic(), True
+                    if kind == b"d":
+                        p.stdin.close()  # tells the machine that the result arrived
+                        with contextlib.suppress(subprocess.TimeoutExpired):
+                            p.wait(10)
+                        return json.loads(data)
+                    if kind in (b"o", b"e"):
+                        self.seen[kind] += len(data)
+                        f = sys.stdout.buffer if kind == b"o" else sys.stderr.buffer
+                        f.write(data)
+                        f.flush()
+                    elif kind == b"m":  # sent from its start again after a reconnection
+                        fresh = data[max(0, self.seen[b"m"] - notes) :]
+                        notes += len(data)
+                        self.seen[b"m"] = max(self.seen[b"m"], notes)
+                        sys.stderr.buffer.write(fresh)
+                        sys.stderr.buffer.flush()
+            except BrokenPipeError:
+                pass
+            p.kill()
+            code = p.wait()
+            if self.stopping:
+                break
+            if code == REFUSED and not started:
+                time.sleep(0.2)
+                raise Stop(REFUSED, (errors or ["refused"])[0].removeprefix("remote: "))
+            if time.monotonic() - heard > RETRY:
+                break
+            time.sleep(1)
+            self.machine.connect()
+        raise Stop(LOST, "lost the machine; the command may not have finished")
+
+    def read(self, size):
+        data = self.p.stdout.read(size)
+        return data if data and len(data) == size else None
+
+    def cancel(self):
+        self.stopping = True
+        with contextlib.suppress(Exception):
+            subprocess.run([*self.machine.ssh(self.machine.address), f"cancel {self.id}"], timeout=15, capture_output=True, stdin=subprocess.DEVNULL)
+        if self.p:
+            self.p.kill()
+
+
+def main(argv):
+    o, command = options(argv)
+    with tempfile.TemporaryDirectory(prefix="remote.") as folder:
+        work = Path(folder)
+        machine = Machine(work)
+        caller = None
+
+        def stop(*_):
+            for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+                signal.signal(s, signal.SIG_IGN)
+            if caller:
+                caller.cancel()
+            raise Stop(CANCELLED)
+
+        for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            signal.signal(s, stop)
+        try:
+            if o["status"]:
+                machine.connect()
+                print(machine.ask("status"), end="")
+                return 0
+            try:
+                os.chdir(out("git", "rev-parse", "--show-toplevel"))
+            except subprocess.CalledProcessError:
+                raise Stop(REFUSED, "not in a git repository") from None
+            try:
+                origin = out("git", "config", "remote.origin.url")
+            except subprocess.CalledProcessError:
+                origin = os.getcwd()
+            project = re.sub(r"[^a-z0-9_-]", "-", Path(origin).name.removesuffix(".git").lower())
+            prologue = HOME / f"{project}.sh"
+            if not prologue.is_file():
+                raise Stop(REFUSED, f"{prologue} is missing: it says how this project runs there")
+            s = snapshot(o, work)
+            machine.connect()
+            id = secrets.token_hex(8)
+            base = send(machine, s, id)
+            script = prologue.read_bytes() + b"\n" + shlex.join(command).encode() + b"\n"
+            request = f"run {id} {project} {s['commit']} {base} {o['seconds']} {o['mib']} {o['exclusive']} {o['wait']} {len(script)} {s['label']}"
+            caller = Caller(machine, id, request, script)
+            result = caller.listen()
+            if result["kind"] != "exit":
+                say(result["message"] or result["kind"])
+            elif result["message"]:
+                say(result["message"])
+            return result["code"]
+        finally:
+            machine.close()
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except Stop as e:
+        if e.message:
+            say(e.message)
+        sys.exit(e.code)
+    except subprocess.CalledProcessError as e:
+        say(f"{' '.join(e.cmd[:6])}: {(e.stderr or '').strip()[-300:]}")
+        sys.exit(REFUSED)

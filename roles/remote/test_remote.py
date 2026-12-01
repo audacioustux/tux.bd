@@ -1,0 +1,502 @@
+"""python3 -m unittest -v test_remote   (from this folder; needs git and bash)
+
+Both halves against a stand-in for ssh, with real processes: what is sent, the
+queue, slots, endings, lost connections, and that nothing outlives a run."""
+
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+SERVE = HERE.parent.parent / "images/devbox/remote-serve.py"
+HOOKS = SERVE.parent / "hooks"
+
+SSH = r"""#!/usr/bin/env python3
+import os, signal, sys, time
+T = os.environ["RT"]
+if os.path.exists(T + "/down"):
+    print("ssh: connect to host x port 1: Connection refused", file=sys.stderr); sys.exit(255)
+control = [a.partition("=")[2] for a in sys.argv if a.startswith("ControlPath=")][0]
+if "-M" in sys.argv:
+    open(control, "w").close(); time.sleep(3600)
+for k in [k for k in os.environ if k.startswith("GIT_")]:
+    del os.environ[k]
+os.environ.update(HOME=T + "/far", SSH_ORIGINAL_COMMAND=sys.argv[-1])
+with open(T + "/calls", "a") as f:
+    f.write(f"{os.getpid()} {sys.argv[-1]}\n")
+os.execv(sys.executable, [sys.executable, os.environ["SERVE"]])
+"""
+
+
+class Remote(unittest.TestCase):
+    def setUp(self):
+        self.t = Path(tempfile.mkdtemp(prefix="rt."))
+        for d in ("bin", "far/.config/remote", "home", "repo/pkg", "cgroup", "scratch"):
+            (self.t / d).mkdir(parents=True)
+        (self.t / "bin/ssh").write_text(SSH.replace("/usr/bin/env python3", sys.executable))
+        (self.t / "bin/ssh").chmod(0o755)
+        (self.t / "home/address").write_text("someone@x 22\n")
+        (self.t / "home/demo.sh").write_text("echo prologue >&2\n")
+        self.memory(20 << 30, 0)
+        self.env = os.environ | {
+            "PATH": f"{self.t}/bin:{os.environ['PATH']}", "RT": str(self.t), "SERVE": str(SERVE), "REMOTE_HOME": str(self.t / "home"),
+            "REMOTE_SCRATCH": str(self.t / "scratch"), "REMOTE_CGROUP": str(self.t / "cgroup"), "REMOTE_HOOKS": str(HOOKS),
+            "REMOTE_GRACE": "4", "REMOTE_KEEP": "8", "REMOTE_RETRY": "3", "GIT_CONFIG_GLOBAL": "/dev/null",
+        }
+        self.repo = self.t / "repo"
+        self.git("init", "-q", "-b", "main", ".")
+        for k, v in (("remote.origin.url", "https://x/Demo.git"), ("user.email", "t@t"), ("user.name", "t"), ("commit.gpgsign", "false")):
+            self.git("config", k, v)
+        (self.repo / ".gitignore").write_text("node_modules\nignored.txt\n.env\n")
+        (self.repo / "a.txt").write_text("one\n")
+        (self.repo / "pkg/p.txt").write_text("p\n")
+        (self.repo / "with space.txt").write_text("odd\n")
+        (self.repo / ".env.example").write_text("EXAMPLE=1\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "one")
+        self.procs = []
+
+    def tearDown(self):
+        for p in self.procs:
+            if p.poll() is None:
+                p.kill()
+            p.wait()
+        mine = [int(line.split()[0]) for line in self.calls()] + self.marked()
+        for pid in mine:
+            try:
+                if str(self.t) in Path(f"/proc/{pid}/environ").read_text():
+                    os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+        time.sleep(0.2)
+        subprocess.run(["chmod", "-R", "u+w", str(self.t)])
+        shutil.rmtree(self.t, ignore_errors=True)
+
+    # -- helpers
+
+    def git(self, *a):
+        return subprocess.run(["git", *a], cwd=self.repo, check=True, capture_output=True, text=True, env=os.environ | {"GIT_CONFIG_GLOBAL": "/dev/null"}).stdout.strip()
+
+    def memory(self, limit, anon, kills=0):
+        (self.t / "cgroup/memory.max").write_text(f"{limit}\n")
+        (self.t / "cgroup/memory.stat").write_text(f"anon {anon}\nshmem 0\nfile 99999999999\n")
+        (self.t / "cgroup/memory.events").write_text(f"low 0\noom_kill {kills}\n")
+
+    def slots(self, n):
+        (self.t / "far/.config/remote/slots").write_text(f"{n}\n")
+
+    def run_(self, *a, cwd=None, timeout=60):
+        return subprocess.run([sys.executable, str(HERE / "remote.py"), *a], cwd=cwd or self.repo, env=self.env, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+
+    def start(self, *a, **kw):
+        p = subprocess.Popen([sys.executable, str(HERE / "remote.py"), *a], cwd=self.repo, env=self.env | kw, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, stdin=subprocess.DEVNULL)
+        self.procs.append(p)
+        return p
+
+    def calls(self):
+        try:
+            return (self.t / "calls").read_text().splitlines()
+        except OSError:
+            return []
+
+    def marked(self):
+        """Every live process of this test on the far side."""
+        found = []
+        for p in Path("/proc").iterdir():
+            if p.name.isdigit():
+                try:
+                    if f"HOME={self.t}/far" in (p / "environ").read_text().split("\0"):
+                        found.append(int(p.name))
+                except OSError:
+                    pass
+        return found
+
+    def sleeping(self, n):
+        return subprocess.run(["pgrep", "-fx", f"sleep {n}"], capture_output=True).stdout.split()
+
+    def until(self, what, seconds=15):
+        end = time.monotonic() + seconds
+        while not what():
+            self.assertLess(time.monotonic(), end, "waited too long")
+            time.sleep(0.05)
+
+    def history(self):
+        path = self.t / "far/.local/state/remote/history.jsonl"
+        return [json.loads(x) for x in path.read_text().splitlines()] if path.exists() else []
+
+    def is_running(self, n):
+        return lambda: len(list((self.t / "far/.local/state/remote/active").iterdir())) == n if (self.t / "far/.local/state/remote/active").exists() else False
+
+    # -- what is sent
+
+    def test_files_output_and_code(self):
+        (self.repo / "a.txt").write_text("one\ntwo\n")
+        (self.repo / "ignored.txt").write_text("s")
+        (self.repo / ".env").write_text("SECRET")
+        r = self.run_("sh", "-c", "LC_ALL=C ls -A | tr '\\n' ' '; cat a.txt; echo to-err >&2; exit 7")
+        self.assertEqual(r.returncode, 7, r.stderr)
+        self.assertIn(".env.example .git .gitignore a.txt pkg with space.txt one\ntwo", r.stdout)
+        self.assertNotIn(".env ", r.stdout)
+        self.assertIn("prologue", r.stderr)
+        self.assertIn("to-err", r.stderr)
+        self.assertIn("+changes", r.stderr)
+        self.assertEqual(self.git("diff", "--cached", "--name-only"), "")
+
+    def test_exactly_the_commit(self):
+        r = self.run_("--commit", "git", "rev-parse", "HEAD^{tree}")
+        self.assertEqual(r.stdout.strip(), self.git("rev-parse", "HEAD^{tree}"), r.stderr)
+        self.assertIn(self.git("rev-parse", "--short=12", "HEAD") + ")", r.stderr)
+        (self.repo / "a.txt").write_text("changed")
+        self.assertEqual(self.run_("--commit", "true").returncode, 2)
+
+    def test_origin_main_and_merge_base(self):
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        (self.repo / "a.txt").write_text("later\n")
+        self.git("commit", "-qam", "two")
+        r = self.run_("sh", "-c", "git show origin/main:a.txt; git merge-base HEAD origin/main >/dev/null && echo has-base; git diff --name-only origin/main")
+        self.assertEqual(r.stdout, "one\nhas-base\na.txt\n", r.stderr)
+
+    def test_new_files_need_a_decision(self):
+        (self.repo / "draft.txt").write_text("d")
+        r = self.run_("true")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("draft.txt", r.stderr)
+        self.assertEqual(self.run_("--untracked", "ls", "draft.txt").returncode, 0)
+        self.assertNotEqual(self.run_("--tracked-only", "ls", "draft.txt").returncode, 0)
+
+    def test_private_files_are_refused(self):
+        for name in (".env.local", "pkg/server.pem", "pkg/id_ed25519"):
+            (self.repo / name).write_text("x")
+            self.git("add", "-f", name)
+            r = self.run_("true")
+            self.assertEqual(r.returncode, 2, name)
+            self.assertIn(name, r.stderr)
+            self.git("rm", "-qf", "--cached", name)
+            (self.repo / name).unlink()
+        self.assertEqual(self.calls(), [], "nothing may have been sent")
+
+    def test_quoting(self):
+        r = self.run_("printf", "%s|", "a b", "$HOME", "it's", "")
+        self.assertEqual(r.stdout, "a b|$HOME|it's||", r.stderr)
+
+    def test_a_read_only_clone(self):
+        clone = self.t / "clone"
+        subprocess.run(["git", "clone", "-q", str(self.repo), str(clone)], check=True)
+        subprocess.run(["git", "-C", str(clone), "config", "remote.origin.url", "https://x/demo"], check=True)
+        subprocess.run(["chmod", "-R", "a-w", str(clone / ".git")])
+        self.assertEqual(self.run_("cat", "a.txt", cwd=clone).stdout, "one\n")
+
+    def test_only_what_changed_is_sent_again(self):
+        (self.repo / "big").write_bytes(os.urandom(300_000))
+        self.git("add", "big")
+        self.git("commit", "-qm", "big")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.run_("true")
+        objects = self.t / "far/.local/state/remote/repo.git/objects"
+
+        def size():
+            return sum(f.stat().st_size for f in objects.rglob("*") if f.is_file())
+
+        before = size()
+        (self.repo / "a.txt").write_text("small change\n")
+        self.assertEqual(self.run_("true").returncode, 0)
+        self.assertLess(size() - before, 20_000)
+
+    def test_packages_stay_and_the_rest_goes(self):
+        self.run_("sh", "-c", "mkdir -p node_modules/x pkg/node_modules && touch node_modules/x/y pkg/node_modules/z junk ignored.txt; echo broken > a.txt")
+        r = self.run_("sh", "-c", "ls node_modules pkg/node_modules; ls -A | tr '\\n' ' '; cat a.txt")
+        self.assertIn("x\n\npkg/node_modules:\nz", r.stdout)
+        self.assertNotIn("junk", r.stdout)
+        self.assertTrue(r.stdout.endswith("one\n"), r.stdout)
+
+    def test_no_way_around_the_requests(self):
+        def ask(text):
+            env = self.env | {"HOME": str(self.t / "far"), "SSH_ORIGINAL_COMMAND": text}
+            return subprocess.run([sys.executable, str(SERVE)], env=env, input=b"x" * 5, capture_output=True).returncode
+
+        good = "run 0123456789abcdef demo " + "a" * 40 + " " + "b" * 40 + " 5 100 0 5 5 label"
+        for bad in ("", "id", "bases; id", "status x", "run ../x", good.replace("demo", "../demo"), good.replace("label", "la bel"), good + "\nid", "attach x 0 0", "cancel ../../x"):
+            self.assertEqual(ask(bad), 2, bad)
+        self.assertEqual(ask(good), 2, "no such snapshot")
+        self.run_("true")
+        far = self.t / "far/.local/state/remote/repo.git"
+        hook = subprocess.run([str(HOOKS / "pre-receive")], input=f"{'0' * 40} {'a' * 40} refs/heads/main\n", text=True, capture_output=True)
+        self.assertEqual(hook.returncode, 1)
+        hook = subprocess.run([str(HOOKS / "pre-receive")], input=f"{'a' * 40} {'0' * 40} refs/bases/1-{'a' * 40}\n", text=True, capture_output=True)
+        self.assertEqual(hook.returncode, 1, "deleting")
+        self.assertEqual(subprocess.run(["git", "-C", str(far), "for-each-ref", "refs/runs"], capture_output=True, text=True).stdout, "")
+
+    # -- endings
+
+    def test_time_limit(self):
+        self.assertEqual(self.run_("-t", "1", "sleep", "901").returncode, 124)
+        self.assertEqual(self.sleeping(901), [])
+
+    def test_daemons_cannot_escape(self):
+        r = self.run_("bash", "-c", "setsid sleep 902 >/dev/null 2>&1 & (cd / && env -i setsid setsid bash -c '(sleep 903 &) >/dev/null 2>&1 &'); sleep 0.5; echo out")
+        self.assertEqual((r.returncode, r.stdout), (0, "out\n"), r.stderr)
+        self.assertEqual(self.sleeping(902) + self.sleeping(903), [])
+
+    def test_a_daemon_that_holds_the_output_open(self):
+        began = time.monotonic()
+        r = self.run_("bash", "-c", "setsid sleep 904 & echo out")
+        self.assertEqual((r.returncode, r.stdout), (0, "out\n"))
+        self.assertLess(time.monotonic() - began, 10)
+
+    def test_read_only_leftovers_go(self):
+        self.run_("sh", "-c", 'mkdir -p "$TMPDIR/ro/d" && touch "$TMPDIR/ro/d/f" && chmod -R a-w "$TMPDIR/ro"')
+        self.until(lambda: not list((self.t / "scratch").iterdir()) + list((self.t / "far/.local/state/remote/runs").iterdir()))
+
+    def test_a_full_scratch_disk_is_one_runs_problem(self):
+        (self.t / "scratch").chmod(0o500)  # nothing can be written there
+        r = self.run_("true")
+        self.assertEqual(r.returncode, 69, r.stderr)
+        (self.t / "scratch").chmod(0o700)
+        self.assertEqual(self.run_("echo", "fine").stdout, "fine\n")
+
+    def test_a_signal_is_the_commands_own_end(self):
+        self.assertEqual(self.run_("bash", "-c", "kill -9 $$").returncode, 137)
+
+    def test_killed_for_memory(self):
+        r = self.run_("sh", "-c", f"printf 'oom_kill 1\\n' > {self.t}/cgroup/memory.events; exit 1")
+        self.assertEqual(r.returncode, 137)
+        self.assertIn("killed for memory", r.stderr)
+
+    def test_overlap_makes_a_memory_kill_suspect(self):
+        self.slots(2)
+        events = self.t / "cgroup/memory.events"
+        a = self.start("-m", "1G", "sh", "-c", f"until grep -q 'kill 1' {events}; do sleep 0.1; done; exit 1")
+        self.until(self.is_running(1))
+        b = self.start("-m", "1G", "sh", "-c", f"sleep 1; printf 'oom_kill 1\\n' > {events}; exit 1")
+        self.assertEqual(sorted((a.wait(30), b.wait(30))), [76, 76])
+
+    def test_cancel_stops_at_once(self):
+        p = self.start("sleep", "905")
+        self.until(lambda: self.sleeping(905))
+        p.terminate()
+        self.assertEqual(p.wait(10), 130)
+        self.until(lambda: not self.sleeping(905), 3)
+
+    def test_a_killed_caller_ends_the_run_after_the_grace(self):
+        p = self.start("sleep", "906")
+        self.until(lambda: self.sleeping(906))
+        p.kill()
+        for line in self.calls():
+            if " run " in line:
+                os.kill(int(line.split()[0]), signal.SIGKILL)
+        self.until(lambda: not self.sleeping(906), 12)
+        self.until(lambda: [h["kind"] for h in self.history()] == ["abandoned"])
+
+    def test_much_output_arrives_whole_and_is_bounded(self):
+        r = self.run_("bash", "-c", "head -c 5000000 /dev/zero | tr '\\0' x; echo end")
+        self.assertEqual((r.returncode, len(r.stdout)), (0, 5000004))
+        r = self.run_("bash", "-c", "head -c 40000000 /dev/zero | tr '\\0' x")
+        self.assertIn("the rest of this output was dropped", r.stdout)
+        self.assertLess(len(r.stdout), 34_000_000)
+
+    # -- connections
+
+    def test_unreachable(self):
+        (self.t / "down").touch()
+        r = self.run_("true")
+        self.assertEqual(r.returncode, 69)
+        self.assertIn("nothing ran", r.stderr)
+
+    def test_unreachable_for_a_moment(self):
+        (self.t / "down").touch()
+        p = self.start("echo", "fine", REMOTE_RETRY="20")
+        time.sleep(2)
+        (self.t / "down").unlink()
+        out, err = p.communicate(timeout=40)
+        self.assertEqual((p.returncode, out), (0, "fine\n"), err)
+
+    def test_a_dropped_connection_loses_nothing(self):
+        p = self.start("bash", "-c", "for i in 1 2 3 4 5 6 7 8; do echo line $i; echo err $i >&2; sleep 0.5; done; exit 5")
+        for n in (1, 2):
+            self.until(lambda n=n: len([c for c in self.calls() if " run " in c or " attach " in c]) >= n)
+            time.sleep(0.9)
+            os.kill(int([c for c in self.calls() if " run " in c or " attach " in c][-1].split()[0]), signal.SIGKILL)
+        out, err = p.communicate(timeout=40)
+        self.assertEqual(out, "".join(f"line {i}\n" for i in range(1, 9)))
+        self.assertEqual([x for x in err.splitlines() if x.startswith("err")], [f"err {i}" for i in range(1, 9)])
+        self.assertEqual(p.returncode, 5)
+        self.assertEqual(len(self.history()), 1, "it ran once")
+
+    def test_a_result_waits_for_its_caller(self):
+        p = self.start("sh", "-c", "sleep 1; echo done; exit 3", REMOTE_RETRY="20")
+        self.until(lambda: any(" run " in c for c in self.calls()))
+        time.sleep(0.6)
+        (self.t / "down").touch()
+        os.kill(int([c for c in self.calls() if " run " in c][-1].split()[0]), signal.SIGKILL)
+        time.sleep(2)
+        (self.t / "down").unlink()
+        out, err = p.communicate(timeout=40)
+        self.assertEqual((p.returncode, out), (3, "done\n"), err)
+
+    def test_the_machine_restarts(self):
+        p = self.start("sleep", "907")
+        self.until(lambda: self.sleeping(907))
+        for pid in self.marked():
+            os.kill(pid, signal.SIGKILL)
+        for pid in self.sleeping(907):
+            os.kill(int(pid), signal.SIGKILL)
+        self.assertEqual(p.wait(30), 69)
+        self.assertEqual(self.run_("echo", "works").stdout, "works\n", "nothing is left locked")
+
+    # -- the queue and the slots
+
+    def test_one_at_a_time_by_default(self):
+        a = self.start("sh", "-c", "date +%s%N; sleep 1; date +%s%N")
+        self.until(self.is_running(1))
+        b = self.run_("date", "+%s%N")
+        self.assertGreaterEqual(int(b.stdout), int(a.communicate()[0].split()[1]))
+        self.assertIn("in the queue", b.stderr)
+
+    def test_two_slots_run_side_by_side_apart(self):
+        self.slots(2)
+        a = self.start("sh", "-c", "echo $REMOTE_SLOT $PWD $TMPDIR; touch mine; sleep 2; ls")
+        self.until(self.is_running(1))
+        b = self.start("sh", "-c", "echo $REMOTE_SLOT $PWD $TMPDIR; sleep 0.5; ls")
+        ra, rb = a.communicate(timeout=20)[0], b.communicate(timeout=20)[0]
+        (sa, pa, ta), (sb, pb, tb) = ra.splitlines()[0].split(), rb.splitlines()[0].split()
+        self.assertEqual({sa, sb}, {"0", "1"})
+        self.assertNotEqual(pa, pb)
+        self.assertNotEqual(ta, tb)
+        self.assertTrue(pa.endswith("remote/demo") and pb.endswith("remote/demo.1"))
+        self.assertIn("mine", ra)
+        self.assertNotIn("mine", rb)
+        self.assertEqual([h["beside"] for h in self.history()], [1, 1])
+
+    def test_one_ending_leaves_the_other_alone(self):
+        self.slots(2)
+        a = self.start("sh", "-c", "sleep 4; echo survived")
+        self.until(self.is_running(1))
+        b = self.start("-t", "1", "bash", "-c", "setsid sleep 908 & sleep 908")
+        self.assertEqual(b.wait(20), 124)
+        self.assertEqual(a.communicate(timeout=20)[0], "survived\n")
+        self.assertEqual(self.sleeping(908), [])
+
+    def test_first_in_first_out(self):
+        first = self.start("sh", "-c", "sleep 2")
+        self.until(self.is_running(1))
+        log, others = self.t / "order", []
+        for n in range(4):
+            others.append(self.start("sh", "-c", f"echo {n} >> {log}"))
+            self.until(lambda n=n: len(list((self.t / "far/.local/state/remote/queue").iterdir())) == n + 1)
+        for p in [first, *others]:
+            self.assertEqual(p.wait(40), 0)
+        self.assertEqual(log.read_text().split(), ["0", "1", "2", "3"])
+
+    def test_waiting_has_an_end(self):
+        self.start("sleep", "909")
+        self.until(lambda: self.sleeping(909))
+        r = self.run_("--wait", "1", "true")
+        self.assertEqual(r.returncode, 75)
+
+    def test_a_waiting_caller_that_leaves_loses_its_place(self):
+        a = self.start("sleep", "3")
+        self.until(self.is_running(1))
+        b = self.start("sh", "-c", f"touch {self.t}/b-ran")
+        queue = self.t / "far/.local/state/remote/queue"
+        self.until(lambda: len(list(queue.iterdir())) == 1)
+        b.terminate()
+        self.assertEqual(b.wait(10), 130)
+        self.until(lambda: not list(queue.iterdir()), 3)
+        a.wait(20)
+        self.assertFalse((self.t / "b-ran").exists())
+
+    def test_memory_decides_before_slots(self):
+        self.slots(8)
+        self.start("-m", "10G", "sleep", "910")
+        self.until(lambda: self.sleeping(910))
+        self.assertEqual(self.run_("-m", "8G", "--wait", "1", "true").returncode, 75)
+        self.assertEqual(self.run_("-m", "5G", "--wait", "5", "true").returncode, 0)
+        r = self.run_("-m", "17G", "true")
+        self.assertEqual(r.returncode, 2)
+
+    def test_what_is_really_used_counts(self):
+        self.slots(8)
+        self.start("-m", "1G", "sleep", "911")
+        self.until(lambda: self.sleeping(911))
+        self.memory(20 << 30, 14 << 30)
+        self.assertEqual(self.run_("-m", "4G", "--wait", "1", "true").returncode, 75)
+        self.memory(20 << 30, 1 << 30)
+        self.assertEqual(self.run_("-m", "4G", "--wait", "5", "true").returncode, 0)
+
+    def test_alone(self):
+        self.slots(4)
+        a = self.start("sleep", "2")
+        self.until(self.is_running(1))
+        x = self.start("-x", "sh", "-c", "echo $REMOTE_SLOT; sleep 1")
+        queue = self.t / "far/.local/state/remote/queue"
+        self.until(lambda: len(list(queue.iterdir())) == 1)
+        c = self.start("true")
+        for p in (a, x, c):
+            self.assertEqual(p.wait(30), 0)
+        kinds = {h["exclusive"]: h["beside"] for h in self.history()}
+        self.assertEqual(kinds[1], 0)
+
+    def test_many_at_the_same_moment(self):
+        self.slots(4)
+        ps = [self.start("-m", "1G", "echo", str(n)) for n in range(6)]
+        for n, p in enumerate(ps):
+            out, err = p.communicate(timeout=60)
+            self.assertEqual((p.returncode, out), (0, f"{n}\n"), err)
+
+    def test_fewer_slots_drain(self):
+        self.slots(2)
+        a, b = self.start("sh", "-c", "sleep 2; echo a"), None
+        self.until(self.is_running(1))
+        b = self.start("sh", "-c", "sleep 2; echo b")
+        self.until(self.is_running(2))
+        self.slots(1)
+        c = self.start("echo", "c")
+        self.assertEqual([p.communicate(timeout=30)[0] for p in (a, b, c)], ["a\n", "b\n", "c\n"])
+
+    def test_nonsense_in_the_slots_file_is_one(self):
+        for text in ("", "many", "0", "-3"):
+            (self.t / "far/.config/remote/slots").write_text(text)
+            self.assertEqual(self.run_("true").returncode, 0)
+        self.slots(99)
+        self.assertIn("slots 8 ", self.run_("--status").stdout)
+
+    def test_status_and_history(self):
+        self.run_("-m", "2G", "true")
+        r = self.run_("--status")
+        self.assertIn("waiting: 0", r.stdout)
+        self.assertRegex(r.stdout, r"exit 0 [0-9a-f]{12}: waited [0-9.]+ s, [0-9.]+ s in all, \d+ of 2048 MiB, beside 0")
+
+    def test_a_broken_checkout_is_made_again(self):
+        self.run_("true")
+        (self.t / "far/remote/demo/.git/index").write_text("garbage")
+        (self.t / "far/remote/demo/.git/HEAD").write_text("garbage")
+        self.assertEqual(self.run_("cat", "a.txt").stdout, "one\n")
+
+    def test_nothing_is_left(self):
+        for _ in range(3):
+            self.run_("sh", "-c", "sleep 0.1 & true")
+        self.until(lambda: not list((self.t / "scratch").iterdir()) + list((self.t / "far/.local/state/remote/runs").iterdir()))
+        self.until(lambda: self.marked() == [])
+        state = self.t / "far/.local/state/remote"
+        self.assertEqual(list((state / "queue").iterdir()) + [p for p in (state / "active").iterdir()], [])
+        self.assertEqual([p for p in Path("/tmp").glob("remote.*") if p.stat().st_uid == os.getuid()], [])
+
+    # -- the command line
+
+    def test_help_and_mistakes(self):
+        r = self.run_("--help")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("Exit codes", r.stdout)
+        for bad in ([], ["--nope", "x"], ["-t", "0", "x"], ["-t"], ["-m", "4", "x"], ["--wait", "soon", "x"]):
+            self.assertEqual(self.run_(*bad).returncode, 2, bad)
+
+
+if __name__ == "__main__":
+    unittest.main()

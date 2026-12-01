@@ -27,7 +27,9 @@ services:
       - nix:/nix
       - home:/home/vscode
       - workspaces:/workspaces
-    tmpfs: ["/tmp:exec,mode=1777", /run]
+    # smaller than the memory limit: filling it is an error for one run, not the
+    # end of the container
+    tmpfs: ["/tmp:exec,mode=1777,size=10g"]
     mem_limit: 20g
     memswap_limit: 20g
     cpus: 8

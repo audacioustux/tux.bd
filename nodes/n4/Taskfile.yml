@@ -17,6 +17,10 @@ tasks:
     interactive: true
     cmd: ./put-token.sh
 
+  slots:
+    desc: "How many commands may run side by side: task n4:slots -- 2 (1 to 8; no restart)"
+    cmd: docker compose exec -T devbox sh -c 'mkdir -p /home/vscode/.config/remote && echo {{.CLI_ARGS}} > /home/vscode/.config/remote/slots && cat /home/vscode/.config/remote/slots'
+
   shell:
     desc: A shell in the devbox, without ssh
     interactive: true
