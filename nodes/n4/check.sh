@@ -3,9 +3,24 @@
 #   ./check.sh
 set -u
 # Every probe below needs these inside the devbox. Without them a probe that
-# cannot run would look like a connection that was blocked.
-for t in sh bash timeout awk grep sort curl getent tr wc id touch; do
-  docker compose exec -T devbox sh -c "command -v $t" >/dev/null 2>&1 || { echo "FAIL  the devbox has no '$t' (or is not running): nothing below would mean anything"; exit 2; }
+# cannot run would look like a connection that was blocked. The first start
+# copies the system in, so they can take a moment to appear.
+missing() {
+  for t in sh bash timeout awk grep sort curl getent tr wc id touch; do
+    docker compose exec -T devbox sh -c "command -v $t" >/dev/null 2>&1 || { echo "$t"; return; }
+  done
+}
+tries=0
+while t=$(missing) && [ -n "$t" ]; do
+  tries=$((tries + 1))
+  if [ "$tries" -ge 60 ]; then
+    echo "FAIL  the devbox has no '$t' (or is not running): nothing below would mean anything"
+    docker compose ps --all devbox
+    docker compose logs --tail 20 devbox
+    exit 2
+  fi
+  [ "$tries" = 1 ] && echo "waiting for the devbox to start (up to about two minutes)"
+  sleep 2
 done
 run() { docker compose exec -T devbox sh -c "$1" 2>/dev/null; }
 fail=0
