@@ -242,7 +242,7 @@ in {
   environment.systemPackages = with pkgs; [
     git curl wget btop iotop
     sanoid rclone age openssl
-    docker-compose neovim cloudflared gh
+    docker-compose neovim cloudflared gh zellij
   ];
 
   # ── Config repo auto-sync ───────────────────────────────────────────────────
