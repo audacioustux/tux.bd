@@ -19,7 +19,8 @@ falls back to running here. `remote --help` has the options and exit codes.
 
 - **Slots:** `~/.config/remote/slots` on the worker, a number from 1 (the default)
   to 8, read whenever a run could start. Fewer slots drain; nothing is stopped.
-- **The queue** is first in, first out. A run starts when a slot is free and what
+- **The queue** is first in, first out. A smaller run may pass one that does not
+  fit yet, but nobody is passed for more than five minutes. A run starts when a slot is free and what
   it declares (`-m`) still fits: four fifths of the memory limit, less what
   others declared or really use. `-x` waits for, and gets, the whole machine.
 - **Each slot** has its own checkout with its own `node_modules`. `REMOTE_SLOT`

@@ -50,6 +50,7 @@ GRACE = float(os.environ.get("REMOTE_GRACE", 60))  # seconds without a caller
 KEEP = float(os.environ.get("REMOTE_KEEP", 600))  # seconds a result waits to be fetched
 OUTPUT_MAX = 32 << 20  # bytes kept of each stream
 REPO_MAX_MIB = 1024
+OVERTAKE = float(os.environ.get("REMOTE_OVERTAKE", 300))  # seconds a waiting run may be passed by smaller ones
 TICK = 0.25
 
 REFUSED, LOST, BUSY, SUSPECT, TIMEOUT, CANCELLED, KILLED = 2, 69, 75, 76, 124, 130, 137
@@ -165,6 +166,18 @@ def memory_used():
 
 def oom_kills():
     return fields(CGROUP / "memory.events").get("oom_kill", 0)
+
+
+def fits(request, now):
+    """Whether there is room for it beside what runs now. A run holds what it
+    declared or what is really used, whichever is more: page cache aside, what
+    is used is not coming back by itself."""
+    if not now:
+        return True
+    if request["exclusive"] or any(a["exclusive"] for a in now.values()):
+        return False
+    taken = max(sum(a["mib"] for a in now.values()), memory_used())
+    return len(now) < slots() and taken + request["mib"] <= memory_to_give()
 
 
 def descendants(root):
@@ -296,7 +309,8 @@ class Supervisor:
         if self.run.caller_gone():
             raise Ended(LOST, "abandoned", "nobody was listening any more")
 
-    # -- the queue: first in, first out
+    # -- the queue: first in, first out among those that fit. A smaller one may
+    # pass one that does not, but nobody is passed for longer than OVERTAKE.
 
     def admit(self):
         r = self.request
@@ -322,16 +336,17 @@ class Supervisor:
     def start(self):
         r = self.request
         with admission():
-            line = tickets()
-            if line and not line[0].name.endswith(self.run.id):
-                return False
             now = active()
-            if any(a["exclusive"] for a in now.values()) or (r["exclusive"] and now):
-                return False
-            # A run holds what it declared or what is really used, whichever is
-            # more: page cache aside, what is used is not coming back by itself.
-            taken = max(sum(a["mib"] for a in now.values()), memory_used())
-            if now and taken + r["mib"] > memory_to_give():
+            for ticket in tickets():  # those that came before
+                when, _, id = ticket.name.partition("-")
+                if id == self.run.id:
+                    break
+                if (time.time_ns() - int(when)) / 1e9 > OVERTAKE:
+                    return False  # passed by others for long enough
+                with contextlib.suppress(OSError, ValueError):
+                    if fits(json.loads(Run(id).request.read_text()), now):
+                        return False  # it is about to start
+            if not fits(r, now):
                 return False
             for slot in range(1 if r["exclusive"] else slots()):
                 f = lock(ACTIVE / str(slot))
@@ -374,7 +389,8 @@ class Supervisor:
             raise Ended(KILLED, "memory", "killed for memory")
         if leftover:
             self.note(f"remote: {len(leftover)} processes could not be stopped; their slot stays closed until they end")
-        raise Ended(code, "exit", f"tree {tree_id[:12]} ({r['label']}), {ran:.0f} s, {self.peak} MiB at most")
+        over = f", MORE than the {r['mib']} declared: say -m {-(-self.peak // 1024)}G" if self.peak > r["mib"] else ""
+        raise Ended(code, "exit", f"tree {tree_id[:12]} ({r['label']}), {ran:.0f} s, {self.peak} MiB at most{over}")
 
     def follow(self, p, deadline):
         selector = selectors.DefaultSelector()

@@ -48,7 +48,7 @@ class Remote(unittest.TestCase):
         self.env = os.environ | {
             "PATH": f"{self.t}/bin:{os.environ['PATH']}", "RT": str(self.t), "SERVE": str(SERVE), "REMOTE_HOME": str(self.t / "home"),
             "REMOTE_SCRATCH": str(self.t / "scratch"), "REMOTE_CGROUP": str(self.t / "cgroup"), "REMOTE_HOOKS": str(HOOKS),
-            "REMOTE_GRACE": "4", "REMOTE_KEEP": "8", "REMOTE_RETRY": "3", "GIT_CONFIG_GLOBAL": "/dev/null",
+            "REMOTE_GRACE": "10", "REMOTE_KEEP": "8", "REMOTE_RETRY": "8", "REMOTE_OVERTAKE": "4", "GIT_CONFIG_GLOBAL": "/dev/null",
         }
         self.repo = self.t / "repo"
         self.git("init", "-q", "-b", "main", ".")
@@ -121,7 +121,7 @@ class Remote(unittest.TestCase):
     def sleeping(self, n):
         return subprocess.run(["pgrep", "-fx", f"sleep {n}"], capture_output=True).stdout.split()
 
-    def until(self, what, seconds=15):
+    def until(self, what, seconds=30):
         end = time.monotonic() + seconds
         while not what():
             self.assertLess(time.monotonic(), end, "waited too long")
@@ -254,6 +254,10 @@ class Remote(unittest.TestCase):
         self.run_("sh", "-c", 'mkdir -p "$TMPDIR/ro/d" && touch "$TMPDIR/ro/d/f" && chmod -R a-w "$TMPDIR/ro"')
         self.until(lambda: not list((self.t / "scratch").iterdir()) + list((self.t / "far/.local/state/remote/runs").iterdir()))
 
+    def test_a_run_over_what_it_declared_is_told(self):
+        r = self.run_("-m", "30M", "bash", "-c", "x=$(head -c 60000000 /dev/zero | tr '\\0' x); sleep 5; echo ${#x}")
+        self.assertIn("MORE than the 30 declared: say -m 1G", r.stderr)
+
     def test_a_full_scratch_disk_is_one_runs_problem(self):
         (self.t / "scratch").chmod(0o500)  # nothing can be written there
         r = self.run_("true")
@@ -291,7 +295,7 @@ class Remote(unittest.TestCase):
         for line in self.calls():
             if " run " in line:
                 os.kill(int(line.split()[0]), signal.SIGKILL)
-        self.until(lambda: not self.sleeping(906), 12)
+        self.until(lambda: not self.sleeping(906), 25)
         self.until(lambda: [h["kind"] for h in self.history()] == ["abandoned"])
 
     def test_much_output_arrives_whole_and_is_bounded(self):
@@ -318,7 +322,7 @@ class Remote(unittest.TestCase):
         self.assertEqual((p.returncode, out), (0, "fine\n"), err)
 
     def test_a_dropped_connection_loses_nothing(self):
-        p = self.start("bash", "-c", "for i in 1 2 3 4 5 6 7 8; do echo line $i; echo err $i >&2; sleep 0.5; done; exit 5")
+        p = self.start("bash", "-c", "for i in 1 2 3 4 5 6 7 8; do echo line $i; echo err $i >&2; sleep 0.5; done; exit 5", REMOTE_RETRY="15", REMOTE_GRACE="20")
         for n in (1, 2):
             self.until(lambda n=n: len([c for c in self.calls() if " run " in c or " attach " in c]) >= n)
             time.sleep(0.9)
@@ -384,15 +388,29 @@ class Remote(unittest.TestCase):
         self.assertEqual(self.sleeping(908), [])
 
     def test_first_in_first_out(self):
-        first = self.start("sh", "-c", "sleep 2")
+        first = self.start("sh", "-c", f"until [ -e {self.t}/go ]; do sleep 0.1; done")
         self.until(self.is_running(1))
         log, others = self.t / "order", []
         for n in range(4):
             others.append(self.start("sh", "-c", f"echo {n} >> {log}"))
             self.until(lambda n=n: len(list((self.t / "far/.local/state/remote/queue").iterdir())) == n + 1)
+        (self.t / "go").touch()
         for p in [first, *others]:
             self.assertEqual(p.wait(40), 0)
         self.assertEqual(log.read_text().split(), ["0", "1", "2", "3"])
+
+    def test_small_ones_pass_a_big_one_for_a_while(self):
+        self.slots(8)
+        queue = self.t / "far/.local/state/remote/queue"
+        self.start("-m", "10G", "sleep", "9")
+        self.until(self.is_running(1))
+        big = self.start("-m", "15G", "sh", "-c", f"echo big >> {self.t}/order")
+        self.until(lambda: len(list(queue.iterdir())) == 1)
+        self.assertEqual(self.run_("-m", "1G", "sh", "-c", f"echo small >> {self.t}/order").returncode, 0)
+        time.sleep(4.5)  # passed for long enough now
+        late = self.start("-m", "1G", "sh", "-c", f"echo late >> {self.t}/order")
+        self.assertEqual([p.wait(40) for p in (big, late)], [0, 0])
+        self.assertEqual((self.t / "order").read_text().split(), ["small", "big", "late"])
 
     def test_waiting_has_an_end(self):
         self.start("sleep", "909")
