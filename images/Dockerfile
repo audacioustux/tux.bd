@@ -6,8 +6,13 @@ FROM nixos/nix:2.35.6@sha256:b49cb33f3a7e5cf3933ad8774529de0e3807ec5cf54987aa7cc
 ARG IMAGE STORE=/nix/store
 WORKDIR /src
 COPY . .
-RUN nix --extra-experimental-features "nix-command flakes" --option filter-syscalls false \
+# The cache keeps what Nix downloaded and built from one build to the next:
+# /nix itself starts over whenever a file here changes.
+RUN --mount=type=cache,id=nix,target=/root/.cache,sharing=locked \
+    export NIX_CONFIG="extra-experimental-features = nix-command flakes" cache="file:///root/.cache/nix-binary" \
+ && nix --option filter-syscalls false --option extra-substituters "$cache?trusted=1&priority=10" \
       build --no-update-lock-file --out-link /result ".#$IMAGE" \
+ && nix copy --all --to "$cache?compression=zstd&parallel-compression=true" \
  && mkdir -p "/image$STORE" /empty \
  && nix-store --query --requisites /result | xargs cp -a -t "/image$STORE" \
  && cp -dR /result/. /image/

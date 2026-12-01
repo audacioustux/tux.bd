@@ -9,9 +9,11 @@ let
     gnugrep gnused gnutar gzip jq less man mise nix nix-direnv openssh patch procps ripgrep
     rsync unzip util-linux which xz zellij zoxide zsh
   ];
+  # ../../roles/remote: what its key may run here, and the only thing.
+  remote-serve = pkgs.writeShellScriptBin "remote-serve" (builtins.readFile ./remote-serve.sh);
   env = buildEnv {
     name = "devbox-env";
-    paths = tools;
+    paths = tools ++ [ remote-serve ];
     pathsToLink = [ "/bin" "/share/man" "/share/zsh" "/share/nix-direnv" ];
     ignoreCollisions = true;
   };
@@ -50,6 +52,8 @@ let
     PermitRootLogin no
     # A login box, not a way into its networks.
     DisableForwarding yes
+    # notice a caller that vanished, so that what it started stops
+    ClientAliveInterval 30
     Subsystem sftp internal-sftp
     SetEnv ${lib.concatStringsSep " " (lib.mapAttrsToList (n: v: "${n}=${v}") variables)}
   '';

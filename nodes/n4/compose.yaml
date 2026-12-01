@@ -28,8 +28,8 @@ services:
       - home:/home/vscode
       - workspaces:/workspaces
     tmpfs: ["/tmp:exec,mode=1777", /run]
-    mem_limit: 12g
-    memswap_limit: 12g
+    mem_limit: 20g
+    memswap_limit: 20g
     cpus: 8
     pids_limit: 4096
 

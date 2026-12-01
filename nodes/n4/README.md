@@ -32,15 +32,11 @@ root, through the proxy, which every login has in its environment. git works
 over HTTPS (`gh auth setup-git`), not ssh: the proxy passes web ports only.
 There is no sudo: a tool for every shell goes in `../../images/devbox`.
 
-## As a relay worker
+## As a worker
 
-relay's job sandbox (bubblewrap) needs namespaces and a fresh `/proc`:
-
-    RELAY_WORKER=1 task n4:up
-    task n4:check
-
-This removes the syscall filter, so a kernel bug is easier to reach; the rest of
-the isolation stays. Use it only while relay runs here. `relay probe` must pass.
+Jobs on the laptop's devbox send heavy commands here with `remote`
+(`../../roles/remote`). They hold a key that can do only that; nothing here is
+signed in to anything.
 
 ## What it does not stop
 

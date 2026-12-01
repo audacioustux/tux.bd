@@ -2,7 +2,7 @@
 
 Status (2026-11-30): phase 1 done. ssh-3 and ssh-5 are set up in the dashboard
 and wait for their tokens. ssh-4 is built and tested, and waits to be started on
-the Mac; relay offload comes after.
+the Mac; the heavy commands of relay's jobs go to it.
 
 ## Goal
 
@@ -62,9 +62,9 @@ moved (open question 2).
 - Bulk, at home: direct on the LAN, not through Cloudflare (it would cross the
   internet uplink twice). This is the laptop -> iMac backup (syncoid, raw ZFS
   sends; `nixos/backup.nix`).
-- relay offload, laptop -> Mac devbox: direct when both are at home; through
-  `ssh-4` with an Access service token when not. A service token is a secret:
-  it lives in a root-only file on the sender, like the tunnel tokens.
+- heavy commands, laptop's devbox -> `n4`: through `ssh-4`, with an Access service
+  token. A service token is a secret: it lives in a private file on the sender,
+  like the tunnel tokens.
 - devbox -> Mac mini: through `ssh-2`, with the devbox's own key
   (`~/.ssh/ssh-2_ed25519`) and, for unattended use, a service token.
 
@@ -72,7 +72,7 @@ moved (open question 2).
 
     MacBook (OrbStack)
     ├─ jumpbox     cloudflared access  ──► ssh-1 .. ssh-5
-    └─ mac devbox  connector ssh-4  ◄── ssh from anywhere (relay offload target)
+    └─ mac devbox  connector ssh-4  ◄── ssh from anywhere (heavy commands)
 
 - The jumpbox (`../jumpbox/`): a tiny Alpine container with an ssh client and
   cloudflared (pinned release, checksum-verified). It reaches every
@@ -92,13 +92,12 @@ moved (open question 2).
   (b) `ssh-<n>.audacioustux.com` is not blocked from the Mac. If (a) fails, the
   Mac devbox is reached over the LAN at home only.
 
-## relay offload (outline)
+## Heavy commands on another machine
 
-relay on the laptop's devbox dispatches some jobs to the Mac devbox. To settle
-in its own design note, against relay's code: how a job reaches a remote host
-(relay's remote job containers, capped by the laptop's `relay.slice`), how its
-clone and results travel, how quota and accounts stay single-sourced, and what
-happens when the remote host disappears mid-job.
+relay, its queue and its accounts stay on the laptop's devbox. Type checks, test
+suites and their databases run on `n4` through `remote` (`../roles/remote`), so
+the workers hold no account and no secret. At home and away it goes through
+`ssh-4`.
 
 ## Phases
 
@@ -117,7 +116,7 @@ Each phase starts on the owner's go-ahead.
    connector. Then the Mac devcontainer is deprovisioned and `jumpbox/` is
    removed from tux.bd.
 4. `ssh-5`: the iMac's connector and Access app.
-5. relay offload, per its design note.
+5. Heavy commands on `n4`, through `remote`.
 6. Retire the `*.tux.bd` hostnames.
 
 ## Phase 1 result (2026-11-30, in the dashboard through Chrome)

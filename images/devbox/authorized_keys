@@ -2,3 +2,4 @@ ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJLX6Wvv1eDie4pFped80zbqUFRWcZYqPQCHQEpw/yQ2
 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEXWBoJfED5lM/FJUoGLxUqAac/NWCQymTCaGeaiWNjv gh:audacioustux
 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGXNKahPnaurOeUauQ+2Ze5OHOYV8THfoph0b6jkLHPc gh:audacioustux
 restrict,pty ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINYDalarq2U12e40jMyfrG9idkgAdnVHe5SvIGTZmS44 n3 to n4
+restrict,command="/bin/remote-serve" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKtU5Fd8+6bRn07uCkSOUTtb07dTonPoKhWk6fuDS8bP remote, from n3

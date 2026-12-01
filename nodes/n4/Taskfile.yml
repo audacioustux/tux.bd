@@ -2,13 +2,10 @@
 # Node n4: run these on the machine whose Docker holds it.
 version: "3"
 
-vars:
-  RELAY: '{{if eq .RELAY_WORKER "1"}}-f compose.yaml -f compose.relay.yaml{{end}}'
-
 tasks:
   up:
-    desc: "Build and start the devbox and its proxy (RELAY_WORKER=1 for relay's sandbox)"
-    cmd: docker compose {{.RELAY}} up --detach --build devbox proxy
+    desc: Build and start the devbox and its proxy
+    cmd: docker compose up --detach --build devbox proxy
 
   check:
     desc: Prove the isolation; must end "== isolated"
