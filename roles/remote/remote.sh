@@ -7,7 +7,7 @@ set -euo pipefail
 home=${REMOTE_HOME:-$HOME/.local/share/remote} # key, known_hosts, address, PROJECT.sh
 seconds=3600
 [ "${1:-}" = -t ] && { seconds=${2:?}; shift 2; }
-[ $# -gt 0 ] || { sed -n '2,5s/^# //p' "$0" >&2; exit 64; }
+case ${1:-} in -h | --help) sed -n "2,5s/^# //p" "$0"; exit 0 ;; "" | -*) sed -n "2,5s/^# //p" "$0" >&2; exit 64 ;; esac
 
 top=$(git rev-parse --show-toplevel)
 cd "$top"
