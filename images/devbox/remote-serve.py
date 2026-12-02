@@ -22,6 +22,7 @@ import fcntl
 import json
 import os
 import re
+import resource
 import selectors
 import shutil
 import signal
@@ -168,6 +169,28 @@ def oom_kills():
     return fields(CGROUP / "memory.events").get("oom_kill", 0)
 
 
+def cores():
+    """How many cores the runs may use together: the container's quota, else all."""
+    with contextlib.suppress(OSError, ValueError):
+        quota, period = (CGROUP / "cpu.max").read_text().split()
+        if quota != "max":
+            return int(quota) / int(period)
+    return os.cpu_count()
+
+
+def ticks(pids):
+    """CPU used so far by each of these processes, in clock ticks."""
+    found = {}
+    for pid in pids:
+        with contextlib.suppress(OSError, IndexError, ValueError):
+            found[pid] = sum(map(int, Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[11:13]))
+    return found
+
+
+def seconds_of_cpu(usage):
+    return usage.ru_utime + usage.ru_stime
+
+
 def fits(request, now):
     """Whether there is room for it beside what runs now. A run holds what it
     declared or what is really used, whichever is more: page cache aside, what
@@ -290,6 +313,7 @@ class Supervisor:
         self.overlapped = set()
         self.slept = False
         self.peak = 0
+        self.cpu = 0.0
         self.mono, self.wall = time.monotonic(), time.time()
 
     def note(self, text):
@@ -354,7 +378,7 @@ class Supervisor:
                     continue
                 f.seek(0)
                 f.truncate()
-                f.write(json.dumps({"id": self.run.id, "mib": r["mib"], "exclusive": bool(r["exclusive"]), "label": r["label"], "since": time.time()}))
+                f.write(json.dumps({"id": self.run.id, "mib": r["mib"], "exclusive": bool(r["exclusive"]), "label": r["label"], "since": time.time(), "pid": os.getpid()}))
                 f.flush()
                 self.slot, self.slot_lock = slot, f
                 return True
@@ -372,12 +396,15 @@ class Supervisor:
         kills = oom_kills()
         env = {k: v for k, v in os.environ.items() if not k.startswith(("SSH_", "GIT_"))}
         env |= {"TMPDIR": str(tmp), "REMOTE_PROJECT": r["project"], "REMOTE_SLOT": str(self.slot), "REMOTE_RUN": run.id, "REMOTE_TREE": tree_id}
-        started = time.monotonic()
+        started, before = time.monotonic(), resource.getrusage(resource.RUSAGE_CHILDREN)
         p = subprocess.Popen(["bash", str(run.script)], cwd=tree, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True, preexec_fn=expendable)
         try:
             status = self.follow(p, started + r["seconds"])
         finally:
             leftover = self.kill_all()
+            # Everything below this supervisor has been reaped by now, so its children's
+            # usage is the run's: the processes that ended along the way included.
+            self.cpu = seconds_of_cpu(resource.getrusage(resource.RUSAGE_CHILDREN)) - seconds_of_cpu(before)
         code = os.waitstatus_to_exitcode(status)
         code = 128 - code if code < 0 else code
         ran = time.monotonic() - started
@@ -390,7 +417,7 @@ class Supervisor:
         if leftover:
             self.note(f"remote: {len(leftover)} processes could not be stopped; their slot stays closed until they end")
         over = f", MORE than the {r['mib']} declared: say -m {-(-self.peak // 1024)}G" if self.peak > r["mib"] else ""
-        raise Ended(code, "exit", f"tree {tree_id[:12]} ({r['label']}), {ran:.0f} s, {self.peak} MiB at most{over}")
+        raise Ended(code, "exit", f"tree {tree_id[:12]} ({r['label']}), {ran:.0f} s, {self.cpu:.0f} s of CPU, {self.peak} MiB at most{over}")
 
     def follow(self, p, deadline):
         selector = selectors.DefaultSelector()
@@ -475,7 +502,7 @@ class Supervisor:
         except Exception as e:  # never leave a caller waiting for a result
             ended = Ended(LOST, "broken", f"{type(e).__name__}: {e}")
         line = {"at": round(began), "id": self.run.id, **{k: self.request[k] for k in ("project", "label", "mib", "exclusive")}}
-        line |= {"slot": self.slot, "queued": queued and round(queued, 1), "total": round(time.time() - began, 1), "peak": self.peak, "beside": len(self.overlapped), "kind": ended.kind, "code": ended.code}
+        line |= {"slot": self.slot, "queued": queued and round(queued, 1), "total": round(time.time() - began, 1), "peak": self.peak, "cpu": round(self.cpu, 1), "beside": len(self.overlapped), "kind": ended.kind, "code": ended.code}
         with open(HISTORY, "a") as f:
             f.write(json.dumps(line) + "\n")
         self.run.write(self.run.result, json.dumps({"code": ended.code, "kind": ended.kind, "message": ended.message}))
@@ -620,15 +647,28 @@ def frame(kind, data):
 
 
 def status():
+    """What runs and waits, and how busy the machine is: CPU is measured over one second."""
     runs, line = active(), tickets()
+    below = {slot: descendants(a["pid"]) for slot, a in runs.items() if a.get("pid")}
+    first, used, at = {slot: ticks(pids) for slot, pids in below.items()}, fields(CGROUP / "cpu.stat").get("usage_usec"), time.monotonic()
+    time.sleep(1)
+    then, used2, span = {slot: ticks(below[slot]) for slot in below}, fields(CGROUP / "cpu.stat").get("usage_usec"), time.monotonic() - at
+    busy = f"cpu {(used2 - used) / 1e6 / span:.1f} of {cores():g} cores" if used is not None and used2 is not None else f"{cores():g} cores"
     print(f"slots {slots()} (file {SLOTS}), memory to give out {memory_to_give()} MiB, in use {memory_used()} MiB")
+    print(f"{busy}, load {os.getloadavg()[0]:.1f} (the whole machine it runs on)")
     for slot, a in runs.items():
-        print(f"  slot {slot}: {a['label']}, {a['mib']} MiB{', alone' if a['exclusive'] else ''}, {time.time() - a['since']:.0f} s")
+        now = ""
+        if slot in then:  # processes that ended within the second are not counted here
+            share = sum(t - first[slot].get(pid, 0) for pid, t in then[slot].items()) / os.sysconf("SC_CLK_TCK") / span
+            now = f"; now {share:.1f} cores, {resident(then[slot])} MiB"
+        print(f"  slot {slot}: {a['label']}, {a['mib']} MiB{', alone' if a['exclusive'] else ''}, {time.time() - a['since']:.0f} s{now}")
     print(f"waiting: {len(line)}")
     with contextlib.suppress(OSError):
         for text in HISTORY.read_text().splitlines()[-10:]:
             h = json.loads(text)
-            print(f"  {time.strftime('%d %b %H:%M', time.localtime(h['at']))} {h['kind']} {h['code']} {h['label']}: waited {h['queued']} s, {h['total']} s in all, {h['peak']} of {h['mib']} MiB, beside {h['beside']}")
+            ran = h["total"] - (h["queued"] or 0)
+            cpu = f", cpu {h['cpu']} s ({h['cpu'] / ran:.1f} cores)" if h.get("cpu") and ran > 0 else ""
+            print(f"  {time.strftime('%d %b %H:%M', time.localtime(h['at']))} {h['kind']} {h['code']} {h['label']}: waited {h['queued']} s, {h['total']} s in all, {h['peak']} of {h['mib']} MiB{cpu}, beside {h['beside']}")
 
 
 def main():

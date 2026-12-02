@@ -486,10 +486,23 @@ class Remote(unittest.TestCase):
         self.assertIn("slots 8 ", self.run_("--status").stdout)
 
     def test_status_and_history(self):
-        self.run_("-m", "2G", "true")
+        busy = "i=0; while [ $i -lt 300000 ]; do i=$((i+1)); done"
+        r = self.run_("-m", "2G", "sh", "-c", busy)
+        self.assertRegex(r.stderr, r"\d+ s, [0-9.]+ s of CPU, \d+ MiB at most")
+        (self.t / "cgroup/cpu.stat").write_text("usage_usec 5000\n")
         r = self.run_("--status")
         self.assertIn("waiting: 0", r.stdout)
-        self.assertRegex(r.stdout, r"exit 0 [0-9a-f]{12}: waited [0-9.]+ s, [0-9.]+ s in all, \d+ of 2048 MiB, beside 0")
+        self.assertRegex(r.stdout, r"cpu 0.0 of \d+ cores, load [0-9.]+")
+        self.assertRegex(r.stdout, r"exit 0 [0-9a-f]{12}: waited [0-9.]+ s, [0-9.]+ s in all, \d+ of 2048 MiB, cpu [0-9.]+ s \([0-9.]+ cores\), beside 0")
+
+    def test_status_shows_what_a_run_uses_now(self):
+        p = self.start("-m", "1G", "sh", "-c", "while :; do :; done")
+        self.until(self.is_running(1))
+        time.sleep(1)
+        r = self.run_("--status")
+        self.assertRegex(r.stdout, r"slot 0: [0-9a-f]{12}, 1024 MiB, \d+ s; now (0\.[3-9]|1\.[0-9]) cores, \d+ MiB")
+        p.terminate()
+        self.assertEqual(p.wait(10), 130)
 
     def test_a_broken_checkout_is_made_again(self):
         self.run_("true")
@@ -498,13 +511,15 @@ class Remote(unittest.TestCase):
         self.assertEqual(self.run_("cat", "a.txt").stdout, "one\n")
 
     def test_nothing_is_left(self):
+        mine = lambda: {p for p in Path(tempfile.gettempdir()).glob("remote.*") if p.stat().st_uid == os.getuid()}
+        before = mine()  # what callers killed on purpose by other tests left
         for _ in range(3):
             self.run_("sh", "-c", "sleep 0.1 & true")
         self.until(lambda: not list((self.t / "scratch").iterdir()) + list((self.t / "far/.local/state/remote/runs").iterdir()))
         self.until(lambda: self.marked() == [])
         state = self.t / "far/.local/state/remote"
         self.assertEqual(list((state / "queue").iterdir()) + [p for p in (state / "active").iterdir()], [])
-        self.assertEqual([p for p in Path("/tmp").glob("remote.*") if p.stat().st_uid == os.getuid()], [])
+        self.assertEqual(mine() - before, set())
 
     # -- the command line
 

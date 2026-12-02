@@ -29,6 +29,10 @@ falls back to running here. `remote --help` has the options and exit codes.
   by then carries on where it was. A cancelled one ends at once.
 - **Nothing outlives a run:** its daemons stay its descendants (a subreaper), and
   all are killed at its end. Only installed packages stay.
+- **Seeing it:** `remote --status` shows how many cores the worker uses (over one
+  second), each running run with the cores and memory it uses now, the queue,
+  and the last ten runs with their CPU seconds. Each run's last line says its
+  CPU seconds too.
 
 ## What it does not keep apart
 
