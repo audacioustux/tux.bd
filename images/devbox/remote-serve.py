@@ -14,6 +14,7 @@ drops when one dies.
     attach ID OUT ERR                          its output from these offsets on
     cancel ID
     status
+    room                                       how full it is, as JSON
 """
 
 import contextlib
@@ -718,6 +719,14 @@ def frame(kind, data):
         os._exit(0)
 
 
+def room():
+    """How full the machine is, for a caller choosing between machines: what runs,
+    what waits, and the most a new run could declare now, as `fits` sees it."""
+    runs, most = active(), memory_to_give()
+    free = most - max(sum(a["mib"] for a in runs.values()), memory_used()) if runs else most
+    print(json.dumps({"slots": slots(), "running": len(runs), "alone": any(a["exclusive"] for a in runs.values()), "waiting": len(tickets()), "free": free, "most": most}))
+
+
 def status():
     """What runs and waits, and how busy the machine is: CPU is measured over one second."""
     runs, line = active(), tickets()
@@ -759,6 +768,8 @@ def main():
         print(git("-C", REPO, "for-each-ref", "--sort=-refname", "--count=8", "--format=%(refname:lstrip=2)", "refs/bases"), end="")
     elif request == "status":
         status()
+    elif request == "room":
+        room()
     elif m := RUN.fullmatch(request):
         script = sys.stdin.buffer.read(int(m["bytes"]))
         if len(script) != int(m["bytes"]):

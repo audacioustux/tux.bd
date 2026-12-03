@@ -21,14 +21,16 @@ HOOKS = SERVE.parent / "hooks"
 SSH = r"""#!/usr/bin/env python3
 import os, signal, sys, time
 T = os.environ["RT"]
-if os.path.exists(T + "/down"):
+port = sys.argv[sys.argv.index("-p") + 1]
+far = T + "/far" + ("" if port == "22" else port)  # another port, another machine
+if os.path.exists(T + "/down") or os.path.exists(far + ".down"):
     print("ssh: connect to host x port 1: Connection refused", file=sys.stderr); sys.exit(255)
 control = [a.partition("=")[2] for a in sys.argv if a.startswith("ControlPath=")][0]
 if "-M" in sys.argv:
     open(control, "w").close(); time.sleep(3600)
 for k in [k for k in os.environ if k.startswith("GIT_")]:
     del os.environ[k]
-os.environ.update(HOME=T + "/far", SSH_ORIGINAL_COMMAND=sys.argv[-1])
+os.environ.update(HOME=far, SSH_ORIGINAL_COMMAND=sys.argv[-1])
 with open(T + "/calls", "a") as f:
     f.write(f"{os.getpid()} {sys.argv[-1]}\n")
 os.execv(sys.executable, [sys.executable, os.environ["SERVE"]])
@@ -547,6 +549,32 @@ class Remote(unittest.TestCase):
             self.until(lambda: not (shm / "seg").exists() and not (tmp / "dir").exists())
             self.assertEqual(sorted(p.name for p in tmp.iterdir()), ["open", "young"])
             self.assertTrue((self.t / "scratch").is_dir())
+
+    # -- several machines
+
+    def two_machines(self, first="one someone@x 22", second="two someone@x 2"):
+        (self.t / "far2/.config/remote").mkdir(parents=True)
+        (self.t / "home/address").write_text(f"{first}\n{second}\n")
+
+    def test_a_run_goes_where_it_fits_now(self):
+        self.two_machines()
+        a = self.start("sh", "-c", "echo $HOME; sleep 3")
+        self.until(lambda: any((self.t / "far/.local/state/remote/active").glob("*")))
+        b = self.run_("sh", "-c", "echo $HOME")
+        self.assertEqual((b.returncode, b.stdout.strip()), (0, str(self.t / "far2")), b.stderr)
+        self.assertIn("remote: on two", b.stderr)
+        out, err = a.communicate(timeout=30)
+        self.assertEqual((a.returncode, out.strip()), (0, str(self.t / "far")), err)
+        self.assertIn("remote: on one", err)
+
+    def test_a_machine_that_does_not_answer_is_left_out(self):
+        self.two_machines("two someone@x 2", "one someone@x 22")
+        (self.t / "far2.down").touch()
+        r = self.run_("sh", "-c", "echo $HOME")
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, str(self.t / "far")), r.stderr)
+        s = self.run_("--status")
+        self.assertEqual(s.returncode, 0, s.stderr)
+        self.assertRegex(s.stdout, r"^== two\nnot reached\n== one\nslots 1 ")
 
     # -- the command line
 

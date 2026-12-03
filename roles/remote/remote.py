@@ -11,7 +11,7 @@ and exit code come back; files it makes do not.
   --commit        exactly HEAD: refuse if a tracked file is changed
   --untracked     send new files too, those git does not ignore
   --tracked-only  leave new files out
-  --status        what runs and waits there
+  --status        what runs and waits on each machine
   -h, --help
 
 New files that are not ignored need one of the last two choices: a forgotten test
@@ -109,12 +109,13 @@ def few(names):
 
 
 class Machine:
-    """ssh to the machine, over one connection as long as that lives."""
+    """ssh to one machine, over one connection as long as that lives."""
 
-    def __init__(self, work):
-        address, port = (HOME / "address").read_text().split()
-        self.address, self.control = address, work / "ssh"
-        self.options = ["-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-i", str(HOME / "key"), "-o", f"UserKnownHostsFile={HOME / 'known_hosts'}", "-o", "HostKeyAlias=remote"]
+    def __init__(self, work, line):
+        *name, address, port = line.split()
+        self.name = name[0] if name else "remote"
+        self.address, self.control = address, work / f"ssh-{self.name}"
+        self.options = ["-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-i", str(HOME / "key"), "-o", f"UserKnownHostsFile={HOME / 'known_hosts'}", "-o", f"HostKeyAlias={self.name}"]
         self.options += ["-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=20", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3", "-o", "LogLevel=ERROR", "-F", "none", "-p", port]
         self.master = None
 
@@ -159,6 +160,72 @@ class Machine:
 
     def ask(self, request):
         return self.again(request.split()[0], lambda: subprocess.run([*self.ssh(self.address), request], capture_output=True, text=True, stdin=subprocess.DEVNULL))
+
+    def once(self, request):
+        """One try, for looking around: the result, or None."""
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            r = subprocess.run([*self.ssh(self.address), request], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
+            return r.stdout if r.returncode == 0 else None
+
+
+def machines(work):
+    """The machines, one a line in `address`: NAME USER@HOST PORT."""
+    lines = [x for x in (HOME / "address").read_text().splitlines() if x.strip() and not x.startswith("#")]
+    return [Machine(work, x) for x in lines]
+
+
+def each(workers, function):
+    """`function` on every machine at once; their results in the same order."""
+    results = [None] * len(workers)
+
+    def one(i):
+        with contextlib.suppress(Exception):  # an answer it could not give is None
+            workers[i].connect()
+            results[i] = function(workers[i])
+
+    threads = [threading.Thread(target=one, args=(i,), daemon=True) for i in range(len(workers))]
+    end = time.monotonic() + 60
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(max(0, end - time.monotonic()))
+    return list(results)
+
+
+def choose(workers, o):
+    """Where a run goes: of the machines it fits on now, the one with the most
+    memory free; if none, the one with the fewest waiting. One that does not
+    answer is left out, unless none does: then the first, which is tried for a
+    while as when there is only one."""
+    if len(workers) == 1:
+        workers[0].connect()
+        return workers[0]
+
+    def room(m):
+        with contextlib.suppress(subprocess.TimeoutExpired, ValueError):
+            r = subprocess.run([*m.ssh(m.address), "room"], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
+            if r.returncode == REFUSED:  # older: it runs, but cannot say how full it is
+                return {"slots": 0, "running": 0, "alone": False, "waiting": 0, "free": 0, "most": 1 << 30}
+            if r.returncode == 0:
+                return json.loads(r.stdout)
+        return None
+
+    rooms = dict(zip(workers, each(workers, room)))
+    answered = [m for m in workers if rooms[m] and o["mib"] <= rooms[m]["most"]] or [m for m in workers if rooms[m]]
+
+    def rank(m):
+        a = rooms[m]
+        now = a["running"] < a["slots"] and not a["alone"] and not (o["exclusive"] and a["running"]) and o["mib"] <= a["free"] and not a["waiting"]
+        return (not now, a["waiting"], -a["free"])
+
+    best = min(answered, key=rank) if answered else workers[0]
+    for m in workers:
+        if m is not best:
+            m.close()
+    if not best.control.exists():
+        best.connect()
+    say(f"on {best.name}")
+    return best
 
 
 def snapshot(o, work):
@@ -293,7 +360,7 @@ def main(argv):
     o, command = options(argv)
     with tempfile.TemporaryDirectory(prefix="remote.") as folder:
         work = Path(folder)
-        machine = Machine(work)
+        workers = machines(work)
         caller = None
 
         def stop(*_):
@@ -307,8 +374,13 @@ def main(argv):
             signal.signal(s, stop)
         try:
             if o["status"]:
-                machine.connect()
-                print(machine.ask("status"), end="")
+                if len(workers) == 1:
+                    workers[0].connect()
+                    print(workers[0].ask("status"), end="")
+                    return 0
+                for m, text in zip(workers, each(workers, lambda m: m.once("status"))):
+                    print(f"== {m.name}")
+                    print(text or "not reached", end="" if text else "\n")
                 return 0
             try:
                 os.chdir(out("git", "rev-parse", "--show-toplevel"))
@@ -323,7 +395,7 @@ def main(argv):
             if not prologue.is_file():
                 raise Stop(REFUSED, f"{prologue} is missing: it says how this project runs there")
             s = snapshot(o, work)
-            machine.connect()
+            machine = choose(workers, o)
             id = secrets.token_hex(8)
             base = send(machine, s, id)
             script = prologue.read_bytes() + b"\n" + shlex.join(command).encode() + b"\n"
@@ -336,7 +408,8 @@ def main(argv):
                 say(result["message"])
             return result["code"]
         finally:
-            machine.close()
+            for m in workers:
+                m.close()
 
 
 if __name__ == "__main__":
