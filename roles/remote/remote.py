@@ -19,9 +19,10 @@ must not pass by being left out, nor a draft travel by accident. Tracked .env
 files, keys and dumps are never sent.
 
 Exit codes: the command's own, and 2 refused, 69 the machine was not reached or
-was lost, 75 still busy after --wait, 76 something was killed for memory while
-commands ran side by side, 124 past -t, 130 cancelled, 137 killed for memory. On
-2, 69, 75 and 76 the command gave no verdict. It never runs here instead.
+was lost, 75 still busy after --wait or the project could not be set up there,
+76 something was killed for memory while commands ran side by side, 124 past -t,
+130 cancelled, 137 killed for memory. On 2, 69, 75 and 76 the command gave no
+verdict. It never runs here instead.
 """
 
 import contextlib

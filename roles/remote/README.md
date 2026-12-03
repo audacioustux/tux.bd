@@ -28,11 +28,27 @@ falls back to running here. `remote --help` has the options and exit codes.
 - **A caller that goes away** loses its run after a minute; one that comes back
   by then carries on where it was. A cancelled one ends at once.
 - **Nothing outlives a run:** its daemons stay its descendants (a subreaper), and
-  all are killed at its end. Only installed packages stay.
+  all are killed at its end, so they cannot clean up after themselves. The
+  System V shared memory they leave (PostgreSQL's) is removed at once. Files
+  left outside `$TMPDIR`, in `/tmp` or `/dev/shm`, go when no run is going, if no
+  process has them open and nothing in them has changed for a minute. Only
+  installed packages stay.
 - **Seeing it:** `remote --status` shows how many cores the worker uses (over one
   second), each running run with the cores and memory it uses now, the queue,
   and the last ten runs with their CPU seconds. Each run's last line says its
   CPU seconds too.
+
+## PROJECT.sh
+
+It runs first, in the same shell as the command, in the checkout.
+
+- Keep files under `$TMPDIR`. It goes with the run, and it is counted as the run's
+  memory.
+- A PostgreSQL cluster there takes `-c dynamic_shared_memory_type=mmap`, which
+  keeps its shared memory in its data folder rather than in `/dev/shm`.
+- When something the project needs cannot be set up, such as a database that
+  does not start, exit 75. That means the machine gave no verdict, the same as
+  when it is busy.
 
 ## What it does not keep apart
 

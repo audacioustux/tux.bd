@@ -38,7 +38,7 @@ os.execv(sys.executable, [sys.executable, os.environ["SERVE"]])
 class Remote(unittest.TestCase):
     def setUp(self):
         self.t = Path(tempfile.mkdtemp(prefix="rt."))
-        for d in ("bin", "far/.config/remote", "home", "repo/pkg", "cgroup", "scratch"):
+        for d in ("bin", "far/.config/remote", "home", "repo/pkg", "cgroup", "scratch", "tmp", "shm"):
             (self.t / d).mkdir(parents=True)
         (self.t / "bin/ssh").write_text(SSH.replace("/usr/bin/env python3", sys.executable))
         (self.t / "bin/ssh").chmod(0o755)
@@ -48,6 +48,7 @@ class Remote(unittest.TestCase):
         self.env = os.environ | {
             "PATH": f"{self.t}/bin:{os.environ['PATH']}", "RT": str(self.t), "SERVE": str(SERVE), "REMOTE_HOME": str(self.t / "home"),
             "REMOTE_SCRATCH": str(self.t / "scratch"), "REMOTE_CGROUP": str(self.t / "cgroup"), "REMOTE_HOOKS": str(HOOKS),
+            "REMOTE_TEMPS": f"{self.t}/tmp:{self.t}/shm",
             "REMOTE_GRACE": "10", "REMOTE_KEEP": "8", "REMOTE_RETRY": "8", "REMOTE_OVERTAKE": "4", "GIT_CONFIG_GLOBAL": "/dev/null",
         }
         self.repo = self.t / "repo"
@@ -520,6 +521,32 @@ class Remote(unittest.TestCase):
         state = self.t / "far/.local/state/remote"
         self.assertEqual(list((state / "queue").iterdir()) + [p for p in (state / "active").iterdir()], [])
         self.assertEqual(mine() - before, set())
+
+    def test_shared_memory_of_a_killed_run_goes(self):
+        # The way PostgreSQL makes one: nothing attached, and its maker killed at the run's end.
+        make = f"{sys.executable} -c 'import ctypes, time; print(ctypes.CDLL(None).shmget(0, 64, 0o1600), flush=True); time.sleep(60)'"
+        r = self.run_("sh", "-c", f"{make} & sleep 1")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        segment = r.stdout.split()[0]
+        self.assertGreaterEqual(int(segment), 0)
+        self.assertNotIn(segment, [line.split()[1] for line in Path("/proc/sysvipc/shm").read_text().splitlines()[1:]])
+
+    def test_files_left_outside_tmpdir_go_when_no_run_is_left(self):
+        self.slots(2)
+        tmp, shm = self.t / "tmp", self.t / "shm"
+        old = "touch -d '2 minutes ago'"
+        long = self.start("sh", "-c", f"mkdir -p $RT/tmp/dir/sub && echo x > $RT/tmp/dir/sub/f && echo x > $RT/shm/seg && {old} $RT/tmp/dir/sub/f $RT/tmp/dir/sub $RT/tmp/dir $RT/shm/seg; sleep 3")
+        (tmp / "young").write_text("x")
+        with open(tmp / "open", "w"):
+            subprocess.run(["touch", "-d", "2 minutes ago", str(tmp / "open")], check=True)
+            self.until(lambda: (shm / "seg").exists())
+            self.assertEqual(self.run_("true").returncode, 0)
+            time.sleep(1)
+            self.assertTrue((shm / "seg").exists(), "a run is still going")
+            self.assertEqual(long.wait(30), 0)
+            self.until(lambda: not (shm / "seg").exists() and not (tmp / "dir").exists())
+            self.assertEqual(sorted(p.name for p in tmp.iterdir()), ["open", "young"])
+            self.assertTrue((self.t / "scratch").is_dir())
 
     # -- the command line
 

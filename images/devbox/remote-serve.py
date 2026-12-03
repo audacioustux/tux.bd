@@ -44,6 +44,7 @@ TREES = HOME / "remote"
 RUNS = STATE / "runs"  # what each run is, printed and returned: on disk, apart from
 SCRATCH = Path(os.environ.get("REMOTE_SCRATCH", "/tmp/remote"))  # its own files, in RAM, which it may fill
 CGROUP = Path(os.environ.get("REMOTE_CGROUP", "/sys/fs/cgroup"))
+TEMPS = [Path(p) for p in os.environ.get("REMOTE_TEMPS", "/tmp:/dev/shm").split(":")]  # where runs may leave files of their own
 HOOKS = os.environ.get("REMOTE_HOOKS", "@hooks@")
 
 MAX_SLOTS = 8
@@ -52,6 +53,7 @@ KEEP = float(os.environ.get("REMOTE_KEEP", 600))  # seconds a result waits to be
 OUTPUT_MAX = 32 << 20  # bytes kept of each stream
 REPO_MAX_MIB = 1024
 OVERTAKE = float(os.environ.get("REMOTE_OVERTAKE", 300))  # seconds a waiting run may be passed by smaller ones
+SETTLE = 60  # seconds a file left in TEMPS stays untouched before it goes
 TICK = 0.25
 
 REFUSED, LOST, BUSY, SUSPECT, TIMEOUT, CANCELLED, KILLED = 2, 69, 75, 76, 124, 130, 137
@@ -225,6 +227,73 @@ def resident(pids):
         with contextlib.suppress(OSError, IndexError, ValueError):
             total += int(Path(f"/proc/{pid}/statm").read_text().split()[1])
     return total * os.sysconf("SC_PAGESIZE") >> 20
+
+
+def remove_orphaned_segments():
+    """System V shared memory of this user that nothing is attached to and whose
+    maker is gone, as PostgreSQL's after its run was killed. The kernel keeps it
+    until it is removed, and has room for 4096."""
+    with contextlib.suppress(OSError, ValueError, IndexError):
+        for line in Path("/proc/sysvipc/shm").read_text().splitlines()[1:]:
+            f = line.split()  # key shmid perms size cpid lpid nattch uid ...
+            if int(f[7]) == os.getuid() and f[6] == "0" and not Path(f"/proc/{f[4]}").exists():
+                ctypes.CDLL(None).shmctl(int(f[1]), 0, None)  # IPC_RMID
+
+
+def in_use():
+    """Paths that processes of this user have open, map or work in, and sockets
+    that something listens on."""
+    found = set()
+    for entry in os.scandir("/proc"):
+        if not entry.name.isdigit():
+            continue
+        with contextlib.suppress(OSError):
+            found.add(os.readlink(f"{entry.path}/cwd"))
+            for fd in os.scandir(f"{entry.path}/fd"):
+                with contextlib.suppress(OSError):
+                    found.add(os.readlink(fd.path))
+            for line in Path(entry.path, "maps").read_text().splitlines():
+                if len(parts := line.split(maxsplit=5)) == 6:
+                    found.add(parts[5].removesuffix(" (deleted)"))
+    with contextlib.suppress(OSError):
+        for line in Path("/proc/net/unix").read_text().splitlines()[1:]:
+            if len(parts := line.split(maxsplit=7)) == 8:
+                found.add(parts[7])
+    return found
+
+
+def last_change(path):
+    """When anything in it last changed."""
+    stamp = path.lstat().st_mtime
+    if path.is_dir() and not path.is_symlink():
+        for base, dirs, names in os.walk(path):
+            for name in dirs + names:
+                with contextlib.suppress(OSError):
+                    stamp = max(stamp, os.lstat(os.path.join(base, name)).st_mtime)
+    return stamp
+
+
+def clear_left_files():
+    """Files that runs wrote outside their own folder, as to /tmp instead of
+    $TMPDIR, once no run is left that could want them: this user's, untouched
+    for a while, and in use by no process."""
+    with admission():
+        if active():
+            return
+        taken = in_use()
+        for folder in TEMPS:
+            with contextlib.suppress(OSError):
+                for entry in os.scandir(folder):
+                    path = Path(entry.path)
+                    with contextlib.suppress(OSError):
+                        if path == SCRATCH or entry.stat(follow_symlinks=False).st_uid != os.getuid():
+                            continue
+                        if time.time() - last_change(path) < SETTLE or any(t == entry.path or t.startswith(entry.path + "/") for t in taken):
+                            continue
+                        if entry.is_dir(follow_symlinks=False):
+                            shutil.rmtree(path, onexc=Supervisor.force)
+                        else:
+                            path.unlink()
 
 
 def files_in(folder):
@@ -405,6 +474,7 @@ class Supervisor:
             # Everything below this supervisor has been reaped by now, so its children's
             # usage is the run's: the processes that ended along the way included.
             self.cpu = seconds_of_cpu(resource.getrusage(resource.RUSAGE_CHILDREN)) - seconds_of_cpu(before)
+            remove_orphaned_segments()
         code = os.waitstatus_to_exitcode(status)
         code = 128 - code if code < 0 else code
         ran = time.monotonic() - started
@@ -513,6 +583,8 @@ class Supervisor:
             self.tidy()
             (ACTIVE / str(self.slot)).unlink(missing_ok=True)
             self.slot_lock.close()
+            with contextlib.suppress(OSError):
+                clear_left_files()
         end = time.monotonic() + KEEP
         while time.monotonic() < end and not self.run.acked.exists():
             time.sleep(TICK)
