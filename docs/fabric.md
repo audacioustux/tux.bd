@@ -32,8 +32,9 @@ reused.
 | `ssh-1` | laptop (NixOS host) | laptop, `cloudflared.nix` | `ssh://localhost:22` | connected; was TUXBOX |
 | `ssh-2` | Mac mini (remote) | Mac mini | `ssh://localhost:22` | connected, login not tested; was DEVBOX_2 (`tickify.tux.bd`) |
 | `ssh-3` | devbox `main` (VM on the laptop) | the laptop, `tux.cloudflared.extraTunnels` | `ssh://localhost:2222` | DEVBOX_1 renamed; token pending |
-| `ssh-4` | devbox on the MacBook | its own container, `../macbox/` | `ssh://devbox:2222` | DEVBOX renamed; not started yet |
+| `ssh-4` | n4, devbox on the MacBook | its own container, `../roles/guest` | `ssh://devbox:2222` | connected; a worker for `remote` |
 | `ssh-5` | iMac (backup target) | iMac, `imac/setup-tunnel.sh` | `ssh://localhost:22` | created; token pending |
+| `ssh-6` | n5, devbox on a second Mac | its own container, `../roles/guest` | `ssh://devbox:2222` | to be created; in ssh-4's Access app, so the same service token serves both |
 
 Renaming a tunnel keeps its ID and token, so ssh-1 and ssh-2 change only in
 the dashboard. A new tunnel's token goes in a root-only file on its host
@@ -78,7 +79,7 @@ moved (open question 2).
   cloudflared (pinned release, checksum-verified). It reaches every
   `ssh-<n>` through Access, with direct `*-lan` entries as the fallback at
   home. Its key lives in a volume, never in the repo. Outbound only.
-- The Mac devbox (`../macbox/`): plain containers, not an OrbStack machine,
+- The Mac devbox (`../roles/guest`): plain containers, not an OrbStack machine,
   which would share the Mac's files and could run commands on macOS. The devbox
   has no privileges, no Mac folders and no token, and its only way out is a
   proxy that refuses private addresses, so it cannot reach the Mac, the home
@@ -112,7 +113,7 @@ Each phase starts on the owner's go-ahead.
    then go.
 2. `ssh-3`: a connector inside devbox `main` (token on the laptop, shared into
    the VM read-only), with its route and Access app.
-3. `ssh-4`: the Mac devbox (`../macbox/`) and its
+3. `ssh-4`: the Mac devbox (`../roles/guest`) and its
    connector. Then the Mac devcontainer is deprovisioned and `jumpbox/` is
    removed from tux.bd.
 4. `ssh-5`: the iMac's connector and Access app.

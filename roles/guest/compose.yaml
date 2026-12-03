@@ -1,11 +1,11 @@
-# Node n4: a devbox in containers. See README.md.
+# A devbox in containers, as a guest on someone's Docker. See README.md. A node
+# includes this with its own name and limits: ../../nodes/n4/compose.yaml.
 #
 #   cloudflared ──(tunnel)── devbox ──(inside)── proxy ──(outside)── internet
 #
 # `tunnel` and `inside` have no route out. The devbox is only on those, so it
 # reaches the internet through the proxy or not at all; the proxy refuses
 # private addresses. Only cloudflared holds the tunnel token.
-name: n4
 
 x-locked: &locked
   restart: unless-stopped
@@ -19,7 +19,7 @@ services:
     build:
       context: ../../images
       args: { IMAGE: devbox, STORE: /system/nix/store }
-    hostname: n4
+    hostname: ${NODE:?the node's name, from its guest.conf}
     networks: [tunnel, inside]
     # an isolated bridge still gives the host an IPv6 link-local address
     sysctls: { net.ipv6.conf.all.disable_ipv6: 1, net.ipv6.conf.default.disable_ipv6: 1 }
@@ -29,10 +29,10 @@ services:
       - workspaces:/workspaces
     # smaller than the memory limit: filling it is an error for one run, not the
     # end of the container
-    tmpfs: ["/tmp:exec,mode=1777,size=10g"]
-    mem_limit: 20g
-    memswap_limit: 20g
-    cpus: 8
+    tmpfs: ["/tmp:exec,mode=1777,size=${TMP:?}"]
+    mem_limit: ${MEMORY:?}
+    memswap_limit: ${MEMORY:?}
+    cpus: ${CPUS:?}
     pids_limit: 4096
 
   cloudflared:

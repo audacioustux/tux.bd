@@ -1,7 +1,7 @@
 # remote: heavy commands on another machine
 
-`remote COMMAND` runs a command on a worker (`../../nodes/n4`) in a copy of the
-current repository. Output and exit code come back; files it makes do not. The
+`remote COMMAND` runs a command on a worker (`../guest`: n4, n5) in a copy of
+the current repository. Output and exit code come back; files it makes do not. The
 worker has no account of its own: no Claude, no GitHub, no secrets. It never
 falls back to running here. `remote --help` has the options and exit codes.
 
@@ -12,11 +12,14 @@ falls back to running here. `remote --help` has the options and exit codes.
 | `remote.py` | the caller | sends a snapshot over git (only what changed), then the command; comes back when the connection drops |
 | `../../images/devbox/remote-serve.py` | the worker, in its image | the key's forced command: queue, checkout, run, clean up |
 | `PROJECT.sh` | the caller, `~/.local/share/remote/` | how the project runs there: its tools, its databases |
-| `key`, `known_hosts`, `address` | the same folder | a key that can do only this, and where to connect |
+| `key`, `known_hosts`, `address` | the same folder | a key that can do only this, and the workers, one a line: `NAME USER@HOST PORT` |
 | `test_remote.py` | here | both halves against a stand-in for ssh |
 
-## How runs share the worker
+## How runs share the workers
 
+- **Which worker:** one the run fits on now, the one with the most memory free;
+  if none, the one with the fewest waiting. One that does not answer is left out.
+  A run stays where it started; each worker has its own queue, below.
 - **Slots:** `~/.config/remote/slots` on the worker, a number from 1 (the default)
   to 8, read whenever a run could start. Fewer slots drain; nothing is stopped.
 - **The queue** is first in, first out. A smaller run may pass one that does not

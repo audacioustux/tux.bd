@@ -1,6 +1,6 @@
 #!/bin/sh
-# Prove the isolation from inside the devbox container. Run from this folder:
-#   ./check.sh
+# Prove the isolation from inside the devbox container. Run in the node's folder:
+#   ../../roles/guest/check.sh      (task n4:check does this)
 set -u
 # Every probe below needs these inside the devbox. Without them a probe that
 # cannot run would look like a connection that was blocked. The first start

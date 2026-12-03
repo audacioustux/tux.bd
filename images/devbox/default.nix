@@ -1,5 +1,5 @@
 # A devbox's root filesystem: a login and work environment for one
-# ordinary user. See ../../nodes/n4/README.md.
+# ordinary user. See ../../roles/guest/README.md.
 { lib, pkgs, runCommand, buildEnv, closureInfo, writeText, writeShellScript, pkgsStatic }:
 
 let

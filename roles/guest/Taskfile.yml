@@ -1,5 +1,6 @@
 # yaml-language-server: $schema=https://taskfile.dev/schema.json
-# Node n4: run these on the machine whose Docker holds it.
+# A guest node (README.md). The root Taskfile includes this once per node, in
+# the node's folder, with NODE and TUNNEL. Run on the machine whose Docker holds it.
 version: "3"
 
 tasks:
@@ -9,16 +10,16 @@ tasks:
 
   check:
     desc: Prove the isolation; must end "== isolated"
-    cmd: ./check.sh
+    cmd: "{{.TASKFILE_DIR}}/check.sh"
 
   token:
     desc: Place the tunnel token (hidden) and start the connector, if isolated
     deps: [check]
     interactive: true
-    cmd: ./put-token.sh
+    cmd: "{{.TASKFILE_DIR}}/put-token.sh {{.NODE}} {{.TUNNEL}}"
 
   slots:
-    desc: "How many commands may run side by side: task n4:slots -- 2 (1 to 8; no restart)"
+    desc: "How many commands may run side by side: task {{.NODE}}:slots -- 2 (1 to 8; no restart)"
     cmd: docker compose exec -T devbox sh -c 'mkdir -p /home/vscode/.config/remote && echo {{.CLI_ARGS}} > /home/vscode/.config/remote/slots && cat /home/vscode/.config/remote/slots'
 
   shell:
@@ -33,5 +34,5 @@ tasks:
       - docker compose stats --no-stream
 
   down:
-    desc: Stop n4; its data stays
+    desc: Stop the node; its data stays
     cmd: docker compose down

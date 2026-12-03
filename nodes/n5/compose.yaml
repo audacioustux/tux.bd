@@ -1,0 +1,5 @@
+# Node n5: a devbox in containers (README.md). What it is, and its check: ../../roles/guest.
+name: n5
+include:
+  - path: ../../roles/guest/compose.yaml
+    env_file: guest.conf

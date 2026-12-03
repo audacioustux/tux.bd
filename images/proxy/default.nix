@@ -1,4 +1,4 @@
-# The devbox's only way out: HTTP(S) to public addresses. See ../../nodes/n4/README.md.
+# The devbox's only way out: HTTP(S) to public addresses. See ../../roles/guest/README.md.
 { pkgs, runCommand, pkgsStatic }:
 
 runCommand "proxy-image" { } ''
