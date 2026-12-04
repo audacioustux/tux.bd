@@ -1,0 +1,5 @@
+# Node n7: a devbox in containers (README.md). What it is, and its check: ../../roles/guest.
+name: n7
+include:
+  - path: ../../roles/guest/compose.yaml
+    env_file: guest.conf

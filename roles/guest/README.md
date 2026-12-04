@@ -4,7 +4,7 @@ A work machine on a computer that is not ours: three locked-down containers on
 its Docker (OrbStack on a Mac), reached by ssh through their own tunnel behind
 Access (`../../docs/fabric.md`). Four volumes hold its data; the rest is rebuilt
 from `../../images`. The nodes: `../../nodes/n4`, `../../nodes/n5`,
-`../../nodes/n6`.
+`../../nodes/n6`, `../../nodes/n7` (a Linux server).
 
 | Container | Networks | Job |
 |---|---|---|

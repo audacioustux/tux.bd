@@ -30,7 +30,8 @@ ok "no capabilities, even if root were reached" "$(run "grep -c '^Cap.*000000000
 ok "cannot gain privileges" "$(run "awk '/NoNewPrivs/{print \$2}' /proc/self/status")" 1
 ok "system is read-only" "$(run 'touch /etc/x 2>/dev/null && echo writable || echo readonly')" readonly
 ok "cannot make namespaces" "$(run 'unshare -U true 2>/dev/null && echo yes || echo no')" no
-ok "programs start with a clean environment" "$(run 'env -i /lib/ld-linux-aarch64.so.1 --version >/dev/null 2>&1; test -e /run/current-system/sw/share/nix-ld/lib/ld.so && echo yes')" yes
+# shellcheck disable=SC2016 # $l is the devbox's, not this shell's
+ok "programs start with a clean environment" "$(run 'for l in /lib/ld-linux-aarch64.so.1 /lib64/ld-linux-x86-64.so.2; do [ -e $l ] && env -i $l --version >/dev/null 2>&1; done; test -e /run/current-system/sw/share/nix-ld/lib/ld.so && echo yes')" yes
 ok "no Docker socket" "$(run 'test -e /var/run/docker.sock && echo present || echo none')" none
 ok "no Mac folders" "$(run "grep -c -E ' (virtiofs|9p|fuse[^ ]*) ' /proc/mounts")" 0
 ok "no tunnel token" "$(run 'test -e /token && echo present || echo none')" none
