@@ -3,7 +3,8 @@
 A work machine on a computer that is not ours: three locked-down containers on
 its Docker (OrbStack on a Mac), reached by ssh through their own tunnel behind
 Access (`../../docs/fabric.md`). Four volumes hold its data; the rest is rebuilt
-from `../../images`. The nodes: `../../nodes/n4`, `../../nodes/n5`.
+from `../../images`. The nodes: `../../nodes/n4`, `../../nodes/n5`,
+`../../nodes/n6`.
 
 | Container | Networks | Job |
 |---|---|---|
@@ -29,6 +30,9 @@ Docker 28 or later and Task:
     task n5:up
     task n5:check       # must end "== isolated"
     task n5:token       # paste the tunnel token (hidden); runs the check first
+
+On a Mac without its admin password or screen, `engine.sh` gives the Docker
+(Colima, pinned, in the login's home) and Task: `../../nodes/n6`.
 
 Without Task, in the node's folder: `docker compose up -d --build devbox proxy`,
 `../../roles/guest/check.sh`, `../../roles/guest/put-token.sh n5 ssh-6`. The
