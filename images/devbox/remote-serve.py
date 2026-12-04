@@ -48,7 +48,8 @@ CGROUP = Path(os.environ.get("REMOTE_CGROUP", "/sys/fs/cgroup"))
 TEMPS = [Path(p) for p in os.environ.get("REMOTE_TEMPS", "/tmp:/dev/shm").split(":")]  # where runs may leave files of their own
 HOOKS = os.environ.get("REMOTE_HOOKS", "@hooks@")
 
-MAX_SLOTS = 8
+MAX_SLOTS = 16
+PROMISE = 1.5  # what runs declare together, in times what there is to give out: most use far less
 GRACE = float(os.environ.get("REMOTE_GRACE", 60))  # seconds without a caller
 KEEP = float(os.environ.get("REMOTE_KEEP", 600))  # seconds a result waits to be fetched
 OUTPUT_MAX = 32 << 20  # bytes kept of each stream
@@ -194,16 +195,23 @@ def seconds_of_cpu(usage):
     return usage.ru_utime + usage.ru_stime
 
 
+def free(now):
+    """The most a new run may declare beside these: what is really used leaves
+    room for all of it (page cache aside, what is used is not coming back by
+    itself), and what all declare stays within PROMISE times what there is."""
+    most = memory_to_give()
+    if not now:
+        return most
+    return min(most - memory_used(), int(most * PROMISE) - sum(a["mib"] for a in now.values()))
+
+
 def fits(request, now):
-    """Whether there is room for it beside what runs now. A run holds what it
-    declared or what is really used, whichever is more: page cache aside, what
-    is used is not coming back by itself."""
+    """Whether there is room for it beside what runs now."""
     if not now:
         return True
     if request["exclusive"] or any(a["exclusive"] for a in now.values()):
         return False
-    taken = max(sum(a["mib"] for a in now.values()), memory_used())
-    return len(now) < slots() and taken + request["mib"] <= memory_to_give()
+    return len(now) < slots() and request["mib"] <= free(now)
 
 
 def descendants(root):
@@ -722,9 +730,8 @@ def frame(kind, data):
 def room():
     """How full the machine is, for a caller choosing between machines: what runs,
     what waits, and the most a new run could declare now, as `fits` sees it."""
-    runs, most = active(), memory_to_give()
-    free = most - max(sum(a["mib"] for a in runs.values()), memory_used()) if runs else most
-    print(json.dumps({"slots": slots(), "running": len(runs), "alone": any(a["exclusive"] for a in runs.values()), "waiting": len(tickets()), "free": free, "most": most}))
+    runs = active()
+    print(json.dumps({"slots": slots(), "running": len(runs), "alone": any(a["exclusive"] for a in runs.values()), "waiting": len(tickets()), "free": free(runs), "most": memory_to_give()}))
 
 
 def status():
@@ -735,7 +742,8 @@ def status():
     time.sleep(1)
     then, used2, span = {slot: ticks(below[slot]) for slot in below}, fields(CGROUP / "cpu.stat").get("usage_usec"), time.monotonic() - at
     busy = f"cpu {(used2 - used) / 1e6 / span:.1f} of {cores():g} cores" if used is not None and used2 is not None else f"{cores():g} cores"
-    print(f"slots {slots()} (file {SLOTS}), memory to give out {memory_to_give()} MiB, in use {memory_used()} MiB")
+    most = memory_to_give()
+    print(f"slots {slots()} (file {SLOTS}), memory to give out {most} MiB, in use {memory_used()} MiB, declared {sum(a['mib'] for a in runs.values())} of {int(most * PROMISE)} MiB")
     print(f"{busy}, load {os.getloadavg()[0]:.1f} (the whole machine it runs on)")
     for slot, a in runs.items():
         now = ""

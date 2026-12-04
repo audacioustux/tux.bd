@@ -21,11 +21,14 @@ falls back to running here. `remote --help` has the options and exit codes.
   if none, the one with the fewest waiting. One that does not answer is left out.
   A run stays where it started; each worker has its own queue, below.
 - **Slots:** `~/.config/remote/slots` on the worker, a number from 1 (the default)
-  to 8, read whenever a run could start. Fewer slots drain; nothing is stopped.
+  to 16, read whenever a run could start. More than the cores is fine: runs
+  wait on disks and databases too. Fewer slots drain; nothing is stopped.
 - **The queue** is first in, first out. A smaller run may pass one that does not
   fit yet, but nobody is passed for more than five minutes. A run starts when a slot is free and what
-  it declares (`-m`) still fits: four fifths of the memory limit, less what
-  others declared or really use. `-x` waits for, and gets, the whole machine.
+  it declares (`-m`) fits beside what the others really use, in four fifths of
+  the memory limit. What all declare together may be half as much again: most
+  use far less than they ask for. When they do not, something is killed for
+  memory, and a run that fails beside it ends 76, to be run again. `-x` waits for, and gets, the whole machine.
 - **Each slot** has its own checkout with its own `node_modules`. `REMOTE_SLOT`
   tells `PROJECT.sh` which ports to use.
 - **A caller that goes away** loses its run after a minute; one that comes back

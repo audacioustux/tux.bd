@@ -437,8 +437,9 @@ class Remote(unittest.TestCase):
         self.slots(8)
         self.start("-m", "10G", "sleep", "910")
         self.until(lambda: self.sleeping(910))
-        self.assertEqual(self.run_("-m", "8G", "--wait", "1", "true").returncode, 75)
-        self.assertEqual(self.run_("-m", "5G", "--wait", "5", "true").returncode, 0)
+        # 16G to give out, so 24G may be declared: over-provisioned, by half
+        self.assertEqual(self.run_("-m", "15G", "--wait", "1", "true").returncode, 75)
+        self.assertEqual(self.run_("-m", "14G", "--wait", "5", "true").returncode, 0)
         r = self.run_("-m", "17G", "true")
         self.assertEqual(r.returncode, 2)
 
@@ -486,7 +487,7 @@ class Remote(unittest.TestCase):
             (self.t / "far/.config/remote/slots").write_text(text)
             self.assertEqual(self.run_("true").returncode, 0)
         self.slots(99)
-        self.assertIn("slots 8 ", self.run_("--status").stdout)
+        self.assertIn("slots 16 ", self.run_("--status").stdout)
 
     def test_status_and_history(self):
         busy = "i=0; while [ $i -lt 300000 ]; do i=$((i+1)); done"

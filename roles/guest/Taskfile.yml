@@ -19,7 +19,7 @@ tasks:
     cmd: "{{.TASKFILE_DIR}}/put-token.sh {{.NODE}} {{.TUNNEL}}"
 
   slots:
-    desc: "How many commands may run side by side: task {{.NODE}}:slots -- 2 (1 to 8; no restart)"
+    desc: "How many commands may run side by side: task {{.NODE}}:slots -- 2 (1 to 16; no restart)"
     cmd: docker compose exec -T devbox sh -c 'mkdir -p /home/vscode/.config/remote && echo {{.CLI_ARGS}} > /home/vscode/.config/remote/slots && cat /home/vscode/.config/remote/slots'
 
   shell:
