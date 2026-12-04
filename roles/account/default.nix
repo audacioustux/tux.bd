@@ -143,6 +143,12 @@ in
         fi
       '') box.packRepositories;
     }) packing // {
+      # `zfs mount -a` mounts these datasets, and nothing ordered it after the
+      # fstab mounts they sit in: when it won the race, /home was mounted over
+      # them and the account found an empty home that was not its own.
+      zfs-mount.unitConfig.WantsMountsFor = lib.unique (lib.concatLists (each (_: box:
+        map (d: dirOf d.mountpoint) (lib.attrValues box.datasets))));
+
       account-datasets = {
         description = "Ensure the accounts' ZFS datasets exist";
         wantedBy = [ "multi-user.target" ];
