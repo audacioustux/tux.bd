@@ -7,7 +7,7 @@ a supervisor of its own, and they agree through file locks, which the kernel
 drops when one dies.
 
     git-receive-pack ...                       a snapshot
-    bases                                      the starting points already here
+    bases [PROJECT]                            the starting points already here
     run ID PROJECT COMMIT BASE SECONDS MIB EXCLUSIVE WAIT BYTES LABEL
                                                queue a script (the first BYTES of
                                                the input), then attach
@@ -54,7 +54,7 @@ GRACE = float(os.environ.get("REMOTE_GRACE", 60))  # seconds without a caller
 KEEP = float(os.environ.get("REMOTE_KEEP", 600))  # seconds a result waits to be fetched
 OUTPUT_MAX = 32 << 20  # bytes kept of each stream
 REPO_MAX_MIB = 1024
-OVERTAKE = float(os.environ.get("REMOTE_OVERTAKE", 300))  # seconds a waiting run may be passed by smaller ones
+BASES_KEPT = 8  # starting points kept, of each project
 SETTLE = 60  # seconds a file left in TEMPS stays untouched before it goes
 TICK = 0.25
 
@@ -66,6 +66,7 @@ RUN = re.compile(
     r" (?P<base>[0-9a-f]{40}) (?P<seconds>[1-9][0-9]{0,4}) (?P<mib>[1-9][0-9]{0,5})"
     r" (?P<exclusive>[01]) (?P<wait>[0-9]{1,5}) (?P<bytes>[1-9][0-9]{0,6}) (?P<label>[\w.:+/-]{1,80})"
 )
+BASES = re.compile(r"bases(?: (?P<project>[a-z0-9][a-z0-9_-]{0,40}))?")  # alone: every project's, as older callers ask
 ATTACH = re.compile(rf"attach (?P<id>{ID}) (?P<out>[0-9]{{1,12}}) (?P<err>[0-9]{{1,12}})")
 CANCEL = re.compile(rf"cancel (?P<id>{ID})")
 
@@ -212,6 +213,22 @@ def fits(request, now):
     if request["exclusive"] or any(a["exclusive"] for a in now.values()):
         return False
     return len(now) < slots() and request["mib"] <= free(now)
+
+
+def may_start(request, ahead, now):
+    """Whether it may start now, though those ahead of it in the queue wait. Each
+    of them keeps a reserve, its memory and its slot, that the runs passing it
+    stay within: so it starts at the latest when all that ran before it has
+    ended, if runs keep to what they declared."""
+    if not fits(request, now):
+        return False
+    for waiting in ahead:
+        passing = [a for a in now.values() if waiting["id"] in a.get("passed", ())]
+        room = memory_to_give() - waiting["mib"] - sum(a["mib"] for a in passing)
+        places = slots() - (slots() if waiting["exclusive"] else 1) - len(passing)
+        if request["exclusive"] or request["mib"] > room or places < 1:
+            return False
+    return True
 
 
 def descendants(root):
@@ -411,8 +428,8 @@ class Supervisor:
         if self.run.caller_gone():
             raise Ended(LOST, "abandoned", "nobody was listening any more")
 
-    # -- the queue: first in, first out among those that fit. A smaller one may
-    # pass one that does not, but nobody is passed for longer than OVERTAKE.
+    # -- the queue: first in, first out among those that may start. A smaller one
+    # may pass one that does not fit yet, within the reserve that one keeps.
 
     def admit(self):
         r = self.request
@@ -438,17 +455,17 @@ class Supervisor:
     def start(self):
         r = self.request
         with admission():
-            now = active()
+            now, ahead = active(), []
             for ticket in tickets():  # those that came before
-                when, _, id = ticket.name.partition("-")
+                id = ticket.name.partition("-")[2]
                 if id == self.run.id:
                     break
-                if (time.time_ns() - int(when)) / 1e9 > OVERTAKE:
-                    return False  # passed by others for long enough
                 with contextlib.suppress(OSError, ValueError):
-                    if fits(json.loads(Run(id).request.read_text()), now):
-                        return False  # it is about to start
-            if not fits(r, now):
+                    before = json.loads(Run(id).request.read_text()) | {"id": id}
+                    if may_start(before, ahead, now):
+                        return False  # it goes first
+                    ahead.append(before)
+            if not may_start(r, ahead, now):
                 return False
             for slot in range(1 if r["exclusive"] else slots()):
                 f = lock(ACTIVE / str(slot))
@@ -456,7 +473,7 @@ class Supervisor:
                     continue
                 f.seek(0)
                 f.truncate()
-                f.write(json.dumps({"id": self.run.id, "mib": r["mib"], "exclusive": bool(r["exclusive"]), "label": r["label"], "since": time.time(), "pid": os.getpid()}))
+                f.write(json.dumps({"id": self.run.id, "mib": r["mib"], "exclusive": bool(r["exclusive"]), "label": r["label"], "since": time.time(), "pid": os.getpid(), "passed": [a["id"] for a in ahead]}))
                 f.flush()
                 self.slot, self.slot_lock = slot, f
                 return True
@@ -604,8 +621,12 @@ class Supervisor:
         one is compared with, until there are too many of them."""
         with contextlib.suppress(subprocess.CalledProcessError), admission():
             git("-C", REPO, "update-ref", "-d", f"refs/runs/{self.run.id}")
-            for ref in git("-C", REPO, "for-each-ref", "--sort=-refname", "--format=%(refname)", "refs/bases").split()[8:]:
-                git("-C", REPO, "update-ref", "-d", ref)
+            kept = {}
+            for ref in git("-C", REPO, "for-each-ref", "--sort=-refname", "--format=%(refname)", "refs/bases").split():
+                project = ref.rpartition("/")[0]  # newest first within each, by when its commit was made
+                kept[project] = kept.get(project, 0) + 1
+                if kept[project] > BASES_KEPT:
+                    git("-C", REPO, "update-ref", "-d", ref)
             if files_in(REPO) > REPO_MAX_MIB and len(active()) == 1 and not tickets():
                 git("-C", REPO, "gc", "-q", "--prune=now")
 
@@ -772,8 +793,8 @@ def main():
     if request.startswith("git-receive-pack "):  # whatever path was asked for
         os.environ |= {"GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_0": "core.hooksPath", "GIT_CONFIG_VALUE_0": HOOKS, "GIT_CONFIG_KEY_1": "receive.autogc", "GIT_CONFIG_VALUE_1": "false"}
         os.execvp("git", ["git", "receive-pack", str(REPO)])
-    elif request == "bases":
-        print(git("-C", REPO, "for-each-ref", "--sort=-refname", "--count=8", "--format=%(refname:lstrip=2)", "refs/bases"), end="")
+    elif m := BASES.fullmatch(request):
+        print(git("-C", REPO, "for-each-ref", "--sort=-refname", f"--count={BASES_KEPT}", "--format=%(refname:lstrip=2)", f"refs/bases/{m['project'] or ''}".rstrip("/")), end="")
     elif request == "status":
         status()
     elif request == "room":

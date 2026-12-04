@@ -51,7 +51,7 @@ class Remote(unittest.TestCase):
             "PATH": f"{self.t}/bin:{os.environ['PATH']}", "RT": str(self.t), "SERVE": str(SERVE), "REMOTE_HOME": str(self.t / "home"),
             "REMOTE_SCRATCH": str(self.t / "scratch"), "REMOTE_CGROUP": str(self.t / "cgroup"), "REMOTE_HOOKS": str(HOOKS),
             "REMOTE_TEMPS": f"{self.t}/tmp:{self.t}/shm",
-            "REMOTE_GRACE": "10", "REMOTE_KEEP": "8", "REMOTE_RETRY": "8", "REMOTE_OVERTAKE": "4", "GIT_CONFIG_GLOBAL": "/dev/null",
+            "REMOTE_GRACE": "10", "REMOTE_KEEP": "8", "REMOTE_RETRY": "8", "GIT_CONFIG_GLOBAL": "/dev/null",
         }
         self.repo = self.t / "repo"
         self.git("init", "-q", "-b", "main", ".")
@@ -225,7 +225,7 @@ class Remote(unittest.TestCase):
             return subprocess.run([sys.executable, str(SERVE)], env=env, input=b"x" * 5, capture_output=True).returncode
 
         good = "run 0123456789abcdef demo " + "a" * 40 + " " + "b" * 40 + " 5 100 0 5 5 label"
-        for bad in ("", "id", "bases; id", "status x", "run ../x", good.replace("demo", "../demo"), good.replace("label", "la bel"), good + "\nid", "attach x 0 0", "cancel ../../x"):
+        for bad in ("", "id", "bases; id", "bases ../x", "bases demo x", "status x", "run ../x", good.replace("demo", "../demo"), good.replace("label", "la bel"), good + "\nid", "attach x 0 0", "cancel ../../x"):
             self.assertEqual(ask(bad), 2, bad)
         self.assertEqual(ask(good), 2, "no such snapshot")
         self.run_("true")
@@ -234,7 +234,27 @@ class Remote(unittest.TestCase):
         self.assertEqual(hook.returncode, 1)
         hook = subprocess.run([str(HOOKS / "pre-receive")], input=f"{'a' * 40} {'0' * 40} refs/bases/1-{'a' * 40}\n", text=True, capture_output=True)
         self.assertEqual(hook.returncode, 1, "deleting")
+        for ref, code in ((f"refs/bases/demo/1-{'a' * 40}", 0), (f"refs/bases/demo/x/1-{'a' * 40}", 1)):
+            hook = subprocess.run([str(HOOKS / "pre-receive")], input=f"{'0' * 40} {'a' * 40} {ref}\n", text=True, capture_output=True)
+            self.assertEqual(hook.returncode, code, ref)
         self.assertEqual(subprocess.run(["git", "-C", str(far), "for-each-ref", "refs/runs"], capture_output=True, text=True).stdout, "")
+
+    def test_each_project_keeps_its_starting_points(self):
+        self.run_("true")
+        far = self.t / "far/.local/state/remote/repo.git"
+
+        def bases(project):
+            return subprocess.run(["git", "-C", str(far), "for-each-ref", "--format=%(refname)", f"refs/bases/{project}"], capture_output=True, text=True).stdout.split()
+
+        mine = bases("demo")
+        self.assertEqual(len(mine), 1)
+        commit = subprocess.run(["git", "-C", str(far), "rev-parse", mine[0]], capture_output=True, text=True).stdout.strip()
+        for n in range(12):  # another project's, all newer than ours
+            subprocess.run(["git", "-C", str(far), "update-ref", f"refs/bases/other/9{n:09d}-{'c' * 40}", commit], check=True)
+        (self.repo / "a.txt").write_text("changed\n")
+        self.assertEqual(self.run_("true").returncode, 0)
+        self.assertEqual(bases("demo"), mine)
+        self.assertEqual(len(bases("other")), 8)
 
     # -- endings
 
@@ -402,18 +422,30 @@ class Remote(unittest.TestCase):
             self.assertEqual(p.wait(40), 0)
         self.assertEqual(log.read_text().split(), ["0", "1", "2", "3"])
 
-    def test_small_ones_pass_a_big_one_for_a_while(self):
+    def test_small_ones_pass_a_big_one_within_its_reserve(self):
         self.slots(8)
         queue = self.t / "far/.local/state/remote/queue"
-        self.start("-m", "10G", "sleep", "9")
+        self.start("-m", "10G", "sleep", "6")
         self.until(self.is_running(1))
+        # 24G may be declared, so 15G waits; of the 16G there is, it leaves 1G to pass it
         big = self.start("-m", "15G", "sh", "-c", f"echo big >> {self.t}/order")
         self.until(lambda: len(list(queue.iterdir())) == 1)
+        mid = self.start("-m", "2G", "sh", "-c", f"echo mid >> {self.t}/order")
+        self.until(lambda: len(list(queue.iterdir())) == 2)
+        self.assertEqual(self.run_("-m", "1G", "sh", "-c", f"echo small >> {self.t}/order; sleep 2").returncode, 0)
+        self.assertEqual([p.wait(40) for p in (big, mid)], [0, 0])
+        self.assertEqual((self.t / "order").read_text().split(), ["small", "big", "mid"])
+
+    def test_nobody_passes_one_that_waits_to_be_alone(self):
+        self.slots(8)
+        queue = self.t / "far/.local/state/remote/queue"
+        self.start("-m", "1G", "sleep", "3")
+        self.until(self.is_running(1))
+        alone = self.start("-x", "sh", "-c", f"echo alone >> {self.t}/order")
+        self.until(lambda: len(list(queue.iterdir())) == 1)
         self.assertEqual(self.run_("-m", "1G", "sh", "-c", f"echo small >> {self.t}/order").returncode, 0)
-        time.sleep(4.5)  # passed for long enough now
-        late = self.start("-m", "1G", "sh", "-c", f"echo late >> {self.t}/order")
-        self.assertEqual([p.wait(40) for p in (big, late)], [0, 0])
-        self.assertEqual((self.t / "order").read_text().split(), ["small", "big", "late"])
+        self.assertEqual(alone.wait(40), 0)
+        self.assertEqual((self.t / "order").read_text().split(), ["alone", "small"])
 
     def test_waiting_has_an_end(self):
         self.start("sleep", "909")

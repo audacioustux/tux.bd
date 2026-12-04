@@ -144,12 +144,14 @@ class Machine:
             r = attempt()
             if r.returncode == 0:
                 return r.stdout
-            error = (r.stderr or "").strip().splitlines()[-1:] or [f"ssh ended with {r.returncode}"]
             text = r.stderr or ""
+            # git and ssh print the cause above their last line ("the remote end hung up")
+            error = [" | ".join(text.strip().splitlines()[-4:]) or f"ssh ended with {r.returncode}"]
             if "Permission denied" in text or "Host key verification failed" in text:
                 raise Stop(LOST, f"the machine does not let this key in, or is another one ({error[0]}); nothing ran")
             raced = "cannot lock ref" in text or "already exists" in text or "failed to update ref" in text  # somebody sends the same
-            if r.returncode != 255 and not raced and "Could not read from remote repository" not in text:
+            dropped = any(t in text for t in ("Could not read from remote repository", "the remote end hung up", "unexpected disconnect while reading sideband packet"))
+            if r.returncode != 255 and not raced and not dropped:
                 raise Stop(REFUSED, f"{what}: {error[0]}")
             if time.monotonic() > end:
                 raise Stop(LOST, f"cannot reach the machine ({error[0]}); nothing ran")
@@ -244,7 +246,7 @@ def snapshot(o, work):
     for who in ("AUTHOR", "COMMITTER"):  # the same commit in every clone
         env |= {f"GIT_{who}_NAME": "remote", f"GIT_{who}_EMAIL": "remote", f"GIT_{who}_DATE": "@0 +0000"}
     (work / "objects").mkdir()
-    git = ["git", "-c", "gc.auto=0", "-c", "core.hooksPath=/dev/null", "-c", "push.followTags=false", "-c", "push.recurseSubmodules=no", "-c", "advice.addEmbeddedRepo=false"]
+    git = ["git", "-c", "gc.auto=0", "-c", "pack.windowMemory=64m", "-c", "core.hooksPath=/dev/null", "-c", "push.followTags=false", "-c", "push.recurseSubmodules=no", "-c", "advice.addEmbeddedRepo=false"]
     index = Path(out("git", "rev-parse", "--path-format=absolute", "--git-path", "index"))
     if o["commit"] or not index.exists():
         out(*git, "read-tree", "HEAD", env=env)
@@ -269,15 +271,23 @@ def snapshot(o, work):
     return {"git": git, "env": env, "base": base, "start": start, "commit": commit, "tree": tree, "label": label}
 
 
-def send(machine, s, id):
-    # Starting points that are there already save sending their files again.
-    for name in machine.ask("bases").split():
-        with contextlib.suppress(subprocess.CalledProcessError):
-            s["base"](name.rpartition("/")[2].partition("-")[2])
+def send(machine, s, id, project):
+    # A starting point that is there already saves sending its files again: this
+    # one's own, else the newest few of the project's that can be made here. The
+    # push walks every one made, so not all of them.
+    there = [name.rpartition("/")[2].partition("-")[2] for name in machine.ask(f"bases {project}").split()]
+    if s["start"] not in there:
+        made = 0
+        for start in there:
+            with contextlib.suppress(subprocess.CalledProcessError):
+                s["base"](start)
+                made += 1
+            if made == 3:
+                break
     when = out("git", "show", "-s", "--format=%ct", s["start"])
     base = s["base"](s["start"])
     env = s["env"] | {"GIT_SSH_COMMAND": shlex.join(machine.ssh()), "GIT_SSH_VARIANT": "ssh"}
-    refs = [f"{base}:refs/bases/{when}-{s['start']}", f"{s['commit']}:refs/runs/{id}"]
+    refs = [f"{base}:refs/bases/{project}/{when}-{s['start']}", f"{s['commit']}:refs/runs/{id}"]
     push = [*s["git"], "push", "-q", "--no-verify", f"ssh://{machine.address}/repo", *refs]
     machine.again("sending the files", lambda: subprocess.run(push, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL))
     return base
@@ -397,7 +407,7 @@ def main(argv):
             s = snapshot(o, work)
             machine = choose(workers, o)
             id = secrets.token_hex(8)
-            base = send(machine, s, id)
+            base = send(machine, s, id, project)
             script = prologue.read_bytes() + b"\n" + shlex.join(command).encode() + b"\n"
             request = f"run {id} {project} {s['commit']} {base} {o['seconds']} {o['mib']} {o['exclusive']} {o['wait']} {len(script)} {s['label']}"
             caller = Caller(machine, id, request, script)

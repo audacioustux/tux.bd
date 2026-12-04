@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Only snapshots and starting points, and only new ones: no run may move what
-# another is compared with.
+# Only snapshots and starting points (in a folder for each project, or none from
+# older callers), and only new ones: no run may move what another is compared with.
 while read -r _ new ref; do
-  case $ref in refs/runs/*/* | refs/bases/*/*) ok= ;; refs/runs/* | refs/bases/*) ok=1 ;; *) ok= ;; esac
+  case $ref in refs/runs/*/* | refs/bases/*/*/*) ok= ;; refs/runs/* | refs/bases/*) ok=1 ;; *) ok= ;; esac
   [ -n "$ok" ] && [ -n "${new//0/}" ] || { echo "refused: $ref" >&2; exit 1; }
 done

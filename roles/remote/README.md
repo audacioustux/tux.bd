@@ -23,12 +23,19 @@ falls back to running here. `remote --help` has the options and exit codes.
 - **Slots:** `~/.config/remote/slots` on the worker, a number from 1 (the default)
   to 16, read whenever a run could start. More than the cores is fine: runs
   wait on disks and databases too. Fewer slots drain; nothing is stopped.
-- **The queue** is first in, first out. A smaller run may pass one that does not
-  fit yet, but nobody is passed for more than five minutes. A run starts when a slot is free and what
+- **The queue** is first in, first out. A run starts when a slot is free and what
   it declares (`-m`) fits beside what the others really use, in four fifths of
   the memory limit. What all declare together may be half as much again: most
   use far less than they ask for. When they do not, something is killed for
-  memory, and a run that fails beside it ends 76, to be run again. `-x` waits for, and gets, the whole machine.
+  memory, and a run that fails beside it ends 76, to be run again.
+- **Passing:** a smaller run may pass one that does not fit yet, but only within
+  that one's reserve: what the runs passing it declare stays within the memory
+  limit's four fifths less its own, and they leave it a slot. So a big run
+  starts at the latest when all that ran before it has ended. Nobody passes
+  `-x`, which waits for, and gets, the whole machine.
+- **Starting points:** a send carries only what changed since a starting point
+  the worker has: its merge base with `origin/main`. The worker keeps the
+  newest 8 of each project, named after its `origin`.
 - **Each slot** has its own checkout with its own `node_modules`. `REMOTE_SLOT`
   tells `PROJECT.sh` which ports to use.
 - **A caller that goes away** loses its run after a minute; one that comes back
