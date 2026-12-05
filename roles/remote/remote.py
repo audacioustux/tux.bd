@@ -301,6 +301,7 @@ class Caller:
         self.seen = {b"o": 0, b"e": 0, b"m": 0}
         self.p = None
         self.stopping = False
+        self.began = False  # its command started: it is not to be sent again
 
     def listen(self):
         heard = time.monotonic()
@@ -334,6 +335,7 @@ class Caller:
                         f.write(data)
                         f.flush()
                     elif kind == b"m":  # sent from its start again after a reconnection
+                        self.began = self.began or b"remote: started" in data
                         fresh = data[max(0, self.seen[b"m"] - notes) :]
                         notes += len(data)
                         self.seen[b"m"] = max(self.seen[b"m"], notes)
@@ -405,13 +407,22 @@ def main(argv):
             if not prologue.is_file():
                 raise Stop(REFUSED, f"{prologue} is missing: it says how this project runs there")
             s = snapshot(o, work)
-            machine = choose(workers, o)
-            id = secrets.token_hex(8)
-            base = send(machine, s, id, project)
             script = prologue.read_bytes() + b"\n" + shlex.join(command).encode() + b"\n"
-            request = f"run {id} {project} {s['commit']} {base} {o['seconds']} {o['mib']} {o['exclusive']} {o['wait']} {len(script)} {s['label']}"
-            caller = Caller(machine, id, request, script)
-            result = caller.listen()
+            asked, sent = time.monotonic(), 0
+            while True:
+                machine = choose(workers, o)
+                id = secrets.token_hex(8)
+                base = send(machine, s, id, project)
+                wait = o["wait"] - int(time.monotonic() - asked)
+                request = f"run {id} {project} {s['commit']} {base} {o['seconds']} {o['mib']} {o['exclusive']} {max(wait, 1)} {len(script)} {s['label']}"
+                caller = Caller(machine, id, request, script)
+                result = caller.listen()
+                # A machine that restarts (an update) loses what waits there. None of it
+                # ran, so it goes again, with what is left of its wait.
+                sent += 1
+                if result["code"] != LOST or caller.began or wait <= 1 or sent > 3:
+                    break
+                say("the machine lost it before it started; sending it again")
             if result["kind"] != "exit":
                 say(result["message"] or result["kind"])
             elif result["message"]:

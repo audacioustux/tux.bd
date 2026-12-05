@@ -380,11 +380,16 @@ class Remote(unittest.TestCase):
     def test_the_machine_restarts(self):
         p = self.start("sleep", "907")
         self.until(lambda: self.sleeping(907))
+        q = self.start("echo", "waited")
+        self.until(lambda: "waiting: 1" in self.run_("--status").stdout)
         for pid in self.marked():
             os.kill(pid, signal.SIGKILL)
         for pid in self.sleeping(907):
             os.kill(int(pid), signal.SIGKILL)
-        self.assertEqual(p.wait(30), 69)
+        self.assertEqual(p.wait(30), 69, "it ran: what it did is not known")
+        out, err = q.communicate(timeout=60)
+        self.assertEqual((q.returncode, out), (0, "waited\n"), err)
+        self.assertIn("sending it again", err)
         self.assertEqual(self.run_("echo", "works").stdout, "works\n", "nothing is left locked")
 
     # -- the queue and the slots

@@ -34,6 +34,9 @@ falls back to running here. `remote --help` has the options and exit codes.
   limit's four fifths less its own, and they leave it a slot. So a big run
   starts at the latest when all that ran before it has ended. Nobody passes
   `-x`, which waits for, and gets, the whole machine.
+- **A worker that restarts** (`task n4:update`) loses what waits there; the
+  caller sends it again, with what is left of its `--wait`. A run that had
+  started ends 69: what it did is not known.
 - **Starting points:** a send carries only what changed since a starting point
   the worker has: its merge base with `origin/main`. The worker keeps the
   newest 8 of each project, named after its `origin`.
