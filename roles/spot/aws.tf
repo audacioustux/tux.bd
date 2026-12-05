@@ -100,7 +100,7 @@ resource "aws_ec2_instance_connect_endpoint" "admin" {
 
 resource "aws_key_pair" "admin" {
   key_name   = "spot-admin"
-  public_key = file(pathexpand("~/.ssh/spot_admin.pub"))
+  public_key = var.admin_key
 }
 
 # Each devbox's ssh host key, known to the developer before the unit first starts.
@@ -161,7 +161,7 @@ resource "aws_instance" "unit" {
 # Outside the machine, for when what inside should stop it cannot: a system
 # that does not come up, or a stock one whose first start never began.
 resource "aws_iam_service_linked_role" "alarms" {
-  aws_service_name = "events.amazonaws.com" # lets CloudWatch stop instances
+  aws_service_name = "events.amazonaws.com" # lets CloudWatch stop instances; the account had none (2026-12-06)
 }
 
 resource "aws_cloudwatch_metric_alarm" "unwell" {
@@ -177,6 +177,7 @@ resource "aws_cloudwatch_metric_alarm" "unwell" {
   threshold           = 1
   comparison_operator = "GreaterThanOrEqualToThreshold"
   alarm_actions       = ["arn:aws:automate:${var.region}:ec2:stop"]
+  treat_missing_data  = "notBreaching" # back to OK while stopped, so it can act again
   depends_on          = [aws_iam_service_linked_role.alarms]
 }
 
@@ -193,6 +194,7 @@ resource "aws_cloudwatch_metric_alarm" "idle" {
   threshold           = 2
   comparison_operator = "LessThanThreshold"
   alarm_actions       = ["arn:aws:automate:${var.region}:ec2:stop"]
+  treat_missing_data  = "notBreaching"
   depends_on          = [aws_iam_service_linked_role.alarms]
 }
 

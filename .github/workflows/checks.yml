@@ -23,12 +23,11 @@ jobs:
       - run: task test
       - run: task spot:check
 
-  # The images every worker builds, for the machines they run on (arm64).
+  # What every worker's images are built from, on the machines they run on
+  # (arm64): the Nix packages that images/Dockerfile copies out.
   images:
     runs-on: ubuntu-24.04-arm
-    strategy:
-      matrix:
-        image: [devbox, proxy]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-      - run: docker build --build-arg IMAGE=${{ matrix.image }} ${{ matrix.image == 'devbox' && '--build-arg STORE=/system/nix/store' || '' }} images
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - run: nix build --no-link ./images#devbox ./images#proxy

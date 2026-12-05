@@ -25,16 +25,19 @@ fi
 [ $(($(date +%s) - $(stat --format %Y "$busy"))) -ge "$idle" ] || exit 0
 
 # Idle long enough. Hold it (slots 0: what arrives now waits, and is seen),
-# give a run that was being sent the time to arrive, then look again.
-cat "$slots" > "$held" 2>/dev/null || echo 8 > "$held"
-echo 0 > "$slots"
-sleep 120
-if [ "$(runs)" != 0 ]; then
-  cat "$held" > "$slots"
-  rm -f "$held"
-  touch "$busy"
-  echo "a run came while stopping: serving again"
-  exit 0
+# give a run that was being sent the time to arrive, then look again. A unit
+# whose devbox was never made has nothing to hold, and stops all the same.
+if [ -d "${slots%/*}" ]; then
+  cat "$slots" > "$held" 2>/dev/null || echo 8 > "$held"
+  echo 0 > "$slots" || true
+  sleep 120
+  if [ "$(runs)" != 0 ]; then
+    cat "$held" > "$slots"
+    rm -f "$held"
+    touch "$busy"
+    echo "a run came while stopping: serving again"
+    exit 0
+  fi
 fi
 echo "nothing has run or waited for $((idle / 60)) minutes: stopping"
 systemctl poweroff

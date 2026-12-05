@@ -57,6 +57,11 @@ variable "domain" {
   default     = "audacioustux.com"
 }
 
+variable "admin_key" {
+  description = "The public key for root on the units' hosts (spot.sh: ~/.ssh/spot_admin.pub)"
+  type        = string
+}
+
 variable "alert_email" {
   description = "Where the budget's warnings go (spot.sh: from ~/.config/tux.bd/spot.env, not git)"
   type        = string

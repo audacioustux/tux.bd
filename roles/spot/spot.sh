@@ -34,7 +34,8 @@ tf() {
   CLOUDFLARE_API_TOKEN=$(cat "$config/cloudflare-token")
   # shellcheck source=/dev/null # TF_VAR_alert_email, from setup
   . "$config/spot.env"
-  export CLOUDFLARE_API_TOKEN TF_VAR_alert_email TF_DATA_DIR="$state/providers"
+  TF_VAR_admin_key=$(cat "$HOME/.ssh/spot_admin.pub")
+  export CLOUDFLARE_API_TOKEN TF_VAR_alert_email TF_VAR_admin_key TF_DATA_DIR="$state/providers"
   with_aws
   # A new unit's first start builds what GitHub has.
   git -C "$here" fetch --quiet origin main
