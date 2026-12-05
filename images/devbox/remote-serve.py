@@ -56,6 +56,12 @@ OUTPUT_MAX = 32 << 20  # bytes kept of each stream
 REPO_MAX_MIB = 1024
 BASES_KEPT = 8  # starting points kept, of each project
 SETTLE = 60  # seconds a file left in TEMPS stays untouched before it goes
+# What an install follows. When one of them changed since a slot's last run, its
+# node_modules go too: an install adds what a lockfile adds, but leaves what the
+# lockfile dropped (bun's does), so a missing package would still be found.
+INSTALLED_BY = [f":(glob)**/{name}" for name in (
+    "bun.lock", "bun.lockb", "package-lock.json", "pnpm-lock.yaml", "yarn.lock",
+    "bunfig.toml", ".npmrc", ".bun-version", ".node-version", ".nvmrc")]
 TICK = 0.25
 
 REFUSED, LOST, BUSY, SUSPECT, TIMEOUT, CANCELLED, KILLED = 2, 69, 75, 76, 124, 130, 137
@@ -370,7 +376,15 @@ def git(*args, **kw):
 
 def checkout(tree, commit, base):
     """The snapshot in `tree`, with nothing of earlier runs but installed
-    packages. Its own repository, so that each slot has an origin/main."""
+    packages, and those only while what installed them is the same. Its own
+    repository, so that each slot has an origin/main."""
+
+    def same_installs():
+        try:
+            git("-C", tree, "diff", "--quiet", "HEAD", commit, "--", *INSTALLED_BY)
+            return True
+        except subprocess.CalledProcessError:
+            return False  # changed, or no earlier run to compare with
 
     def attempt():
         if not (tree / ".git").is_dir():
@@ -381,8 +395,9 @@ def checkout(tree, commit, base):
         for stale in (tree / ".git").glob("*.lock"):
             stale.unlink()
         git("-C", tree, "update-ref", "refs/remotes/origin/main", base)
+        keep = ["-e", "node_modules"] if same_installs() else []
         git("-C", tree, "checkout", "-q", "-f", "--detach", commit)
-        git("-C", tree, "clean", "-qffdx", "-e", "node_modules")
+        git("-C", tree, "clean", "-qffdx", *keep)
 
     try:
         attempt()

@@ -219,6 +219,16 @@ class Remote(unittest.TestCase):
         self.assertNotIn("junk", r.stdout)
         self.assertTrue(r.stdout.endswith("one\n"), r.stdout)
 
+    def test_packages_go_when_what_installed_them_changed(self):
+        (self.repo / "bun.lock").write_text("one\n")
+        self.git("add", "bun.lock")
+        self.run_("sh", "-c", "mkdir -p node_modules/x pkg/node_modules")
+        self.assertEqual(self.run_("ls", "node_modules").stdout, "x\n")
+        (self.repo / "bun.lock").write_text("two\n")
+        r = self.run_("sh", "-c", "ls -A . pkg")
+        self.assertIn("bun.lock", r.stdout)
+        self.assertNotIn("node_modules", r.stdout)
+
     def test_no_way_around_the_requests(self):
         def ask(text):
             env = self.env | {"HOME": str(self.t / "far"), "SSH_ORIGINAL_COMMAND": text}

@@ -36,8 +36,10 @@ falls back to running here. `remote --help` has the options and exit codes.
 - **Starting points:** a send carries only what changed since a starting point
   the worker has: its merge base with `origin/main`. The worker keeps the
   newest 8 of each project, named after its `origin`.
-- **Each slot** has its own checkout with its own `node_modules`. `REMOTE_SLOT`
-  tells `PROJECT.sh` which ports to use.
+- **Each slot** has its own checkout with its own `node_modules`, kept while the
+  lockfile and the tools' versions are the same: an install adds what a
+  lockfile adds, but leaves what it dropped. `REMOTE_SLOT` tells `PROJECT.sh`
+  which ports to use.
 - **A caller that goes away** loses its run after a minute; one that comes back
   by then carries on where it was. A cancelled one ends at once.
 - **Nothing outlives a run:** its daemons stay its descendants (a subreaper), and
