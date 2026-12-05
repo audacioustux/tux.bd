@@ -23,10 +23,12 @@ falls back to running here. `remote --help` has the options and exit codes.
   where it started; each worker has its own queue, below.
 - **Sleeping workers:** a worker with a script in `wake/NAME` (beside
   `address`) may be asleep, such as a spot machine (`../spot`). When a run finds
-  no room anywhere and at least two are waiting, the first sleeping one is
-  woken, one at a time, five minutes apart at most; this run still queues where
-  it can, and later ones go to the woken machine once it answers. One that did
-  not answer is not asked again for a minute.
+  no room anywhere and at least two are waiting, or no other worker answers, a
+  sleeping one is woken: one at a time, five minutes apart at most, the one
+  woken longest ago first, and one that did not come up after its last wake not
+  again for an hour. This run still queues where it can (with nothing else, on
+  the one waking), and later ones go to the woken machine once it answers. One
+  that did not answer is not asked again for a minute.
 - **Slots:** `~/.config/remote/slots` on the worker, a number from 1 (the default)
   to 16, read whenever a run could start. More than the cores is fine: runs
   wait on disks and databases too. Fewer slots drain; nothing is stopped. 0
@@ -41,9 +43,10 @@ falls back to running here. `remote --help` has the options and exit codes.
   limit's four fifths less its own, and they leave it a slot. So a big run
   starts at the latest when all that ran before it has ended. Nobody passes
   `-x`, which waits for, and gets, the whole machine.
-- **A worker that restarts** (`task n4:update`) loses what waits there; the
-  caller sends it again, with what is left of its `--wait`. A run that had
-  started ends 69: what it did is not known.
+- **A worker that restarts** (`task n4:update`) or stops loses what waits
+  there, and one may go between its answer and the files: the caller sends the
+  run again, to whichever worker is best then, with what is left of its
+  `--wait`. A run that had started ends 69: what it did is not known.
 - **Starting points:** a send carries only what changed since a starting point
   the worker has: its merge base with `origin/main`. The worker keeps the
   newest 8 of each project, named after its `origin`.

@@ -27,6 +27,9 @@ with open(far + ".tries", "a") as f:
     f.write(sys.argv[-1] + "\n")
 if os.path.exists(T + "/down") or os.path.exists(far + ".down"):
     print("ssh: connect to host x port 1: Connection refused", file=sys.stderr); sys.exit(255)
+if os.path.exists(far + ".drop") and "-M" not in sys.argv and sys.argv[-1] != "room":  # answers, then is gone
+    open(far + ".down", "w").close()
+    print("Connection closed by remote host", file=sys.stderr); sys.exit(255)
 control = [a.partition("=")[2] for a in sys.argv if a.startswith("ControlPath=")][0]
 if "-M" in sys.argv:
     open(control, "w").close(); time.sleep(3600)
@@ -665,6 +668,47 @@ class Remote(unittest.TestCase):
         e = self.run_("sh", "-c", "echo $HOME")
         self.assertEqual(e.stdout.strip(), str(self.t / "far2"), e.stderr)
         d.communicate(timeout=30)
+
+    def test_the_one_woken_longest_ago_wakes_and_one_that_never_came_up_waits(self):
+        (self.t / "far3/.config/remote").mkdir(parents=True)
+        self.two_machines()
+        (self.t / "home/address").write_text("one someone@x 22\ntwo someone@x 2\nthree someone@x 3\n")
+        (self.t / "home/wake").mkdir()
+        for name, port in (("two", 2), ("three", 3)):
+            (self.t / f"far{port}.down").touch()
+            wake = self.t / "home/wake" / name
+            wake.write_text(f"#!/bin/sh\ntouch {self.t}/woke-{name}\n")  # and does not come up
+            wake.chmod(0o755)
+        self.env["REMOTE_WAKE_WAITING"] = "1"
+        a = self.start("sh", "-c", "sleep 8; echo a")
+        self.until(self.is_running(1))
+        b = self.start("echo", "b")
+        self.until(lambda: "waiting: 1" in self.run_("--status").stdout)
+        c = self.start("echo", "c")
+        self.until(lambda: (self.t / "woke-two").exists())
+        # Five minutes on, two has not answered: three is woken, not two again.
+        old = time.time() - 400
+        os.utime(self.t / "state/woken-two", (old, old))
+        d = self.start("echo", "d")
+        self.until(lambda: (self.t / "woke-three").exists())
+        errors = [p.communicate(timeout=30)[1] for p in (a, b, c, d)]
+        self.assertIn("waking two", errors[2])
+        self.assertIn("waking three", errors[3])
+
+    def test_with_nothing_else_answering_a_sleeping_one_is_woken_and_used(self):
+        self.two_machines()
+        self.asleep()
+        (self.t / "far.down").touch()
+        r = self.run_("sh", "-c", "echo $HOME")
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, str(self.t / "far2")), r.stderr)
+        self.assertIn("waking two: nothing else answers", r.stderr)
+
+    def test_a_machine_gone_before_the_files_arrive_leaves_the_run_to_another(self):
+        self.two_machines()
+        (self.t / "far.drop").touch()
+        r = self.run_("sh", "-c", "echo $HOME")
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, str(self.t / "far2")), r.stderr)
+        self.assertIn("sending it again", r.stderr)
 
     def test_with_room_the_machine_that_is_always_there_goes_first(self):
         self.two_machines("two someone@x 2", "one someone@x 22")

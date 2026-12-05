@@ -44,7 +44,8 @@ HOME = Path(os.environ.get("REMOTE_HOME", Path.home() / ".local/share/remote")) 
 RETRY = float(os.environ.get("REMOTE_RETRY", 50))  # seconds to come back in; the machine waits 60
 STATE = Path(os.environ.get("REMOTE_STATE", Path.home() / ".local/state/remote"))  # which machines slept, and when they were woken
 WAKE_WAITING = int(os.environ.get("REMOTE_WAKE_WAITING", 2))  # runs waiting, with no room anywhere, before a sleeping machine is woken
-WAKE_PAUSE = 300  # seconds a woken machine has to answer before the next one is woken
+WAKE_PAUSE = 300  # seconds a woken machine has to answer before another is woken
+WAKE_AGAIN = 3600  # seconds before one that did not answer after its last wake is woken again
 REFUSED, LOST, CANCELLED = 2, 69, 130
 
 EXAMPLES = r"\.env\.(example|sample|template|dist)$"
@@ -204,7 +205,8 @@ def choose(workers, o):
     memory free, those that are always there before those that can be woken; if
     none, the one with the fewest waiting. One that does not answer is left out,
     unless none does: then the first, which is tried for a while as when there is
-    only one. When runs queue with no room anywhere, a sleeping one is woken."""
+    only one. When runs queue with no room anywhere, or nothing answers, a sleeping
+    one is woken; with nothing else, the run goes to it."""
     if len(workers) == 1:
         workers[0].connect()
         return workers[0]
@@ -232,9 +234,10 @@ def choose(workers, o):
     def rank(m):
         return (not now(m), now(m) and m.wake is not None, rooms[m]["waiting"], -rooms[m]["free"])
 
-    if not any(now(m) for m in answered) and sum(rooms[m]["waiting"] for m in answered) >= WAKE_WAITING:
-        wake([m for m in workers if m.wake and rooms[m] is None])
-    best = min(answered, key=rank) if answered else workers[0]
+    waking = None
+    if not any(now(m) for m in answered) and (not answered or sum(rooms[m]["waiting"] for m in answered) >= WAKE_WAITING):
+        waking = wake([m for m in workers if m.wake and rooms[m] is None], "runs are waiting and there is no room" if answered else "nothing else answers")
+    best = min(answered, key=rank) if answered else waking or workers[0]
     for m in workers:
         if m is not best:
             m.close()
@@ -244,38 +247,57 @@ def choose(workers, o):
     return best
 
 
+def mark(m, what):
+    """When it last was `what` (asleep, woken, answered); 0 for never."""
+    try:
+        return (STATE / f"{what}-{m.name}").stat().st_mtime
+    except OSError:
+        return 0
+
+
+def touch(m, what):
+    STATE.mkdir(parents=True, exist_ok=True)
+    (STATE / f"{what}-{m.name}").touch()
+
+
 def asleep(m):
     """Whether it did not answer lately, and has not been woken since: then it is
     not asked again for a minute, so that a sleeping machine costs runs nothing."""
-    with contextlib.suppress(OSError):
-        since = (STATE / f"asleep-{m.name}").stat().st_mtime
-        woken = (STATE / f"woken-{m.name}").stat().st_mtime if (STATE / f"woken-{m.name}").exists() else 0
-        return woken < since and time.time() - since < 60
-    return False
+    since = mark(m, "asleep")
+    return mark(m, "woken") < since and time.time() - since < 60
 
 
 def slept(m, yes):
-    STATE.mkdir(parents=True, exist_ok=True)
-    mark = STATE / f"asleep-{m.name}"
     if not yes:
-        mark.unlink(missing_ok=True)
+        touch(m, "answered")
+        (STATE / f"asleep-{m.name}").unlink(missing_ok=True)
     elif not asleep(m):
-        mark.touch()
+        touch(m, "asleep")
 
 
-def wake(sleeping):
-    """Wakes the first of them, unless one woken lately has yet to answer: one
-    machine at a time, each given the time to come up."""
-    if not sleeping:
-        return
-    STATE.mkdir(parents=True, exist_ok=True)
-    marks = [STATE / f"woken-{m.name}" for m in sleeping]
-    if any(p.exists() and time.time() - p.stat().st_mtime < WAKE_PAUSE for p in marks):
-        return
-    marks[0].touch()
-    with open(STATE / "wake.log", "a") as log:
-        subprocess.Popen([str(sleeping[0].wake)], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
-    say(f"waking {sleeping[0].name}: runs are waiting and there is no room")
+def wake(sleeping, why):
+    """Wakes one of them, and returns the one coming up, if any. One at a time:
+    none while one woken lately has yet to answer; else the one woken longest
+    ago, so that one that cannot start (no spot capacity in its zone) does not
+    keep the others asleep. One that did not answer after its last wake waits an
+    hour: a machine that cannot come up is not paid for again and again."""
+    t = time.time()
+    coming = [m for m in sleeping if t - mark(m, "woken") < WAKE_PAUSE]
+    if coming:
+        return coming[0]
+    ready = [m for m in sleeping if t - mark(m, "woken") >= (WAKE_PAUSE if mark(m, "answered") >= mark(m, "woken") else WAKE_AGAIN)]
+    if not ready:
+        return None
+    m = min(ready, key=lambda m: mark(m, "woken"))
+    touch(m, "woken")
+    try:
+        with open(STATE / "wake.log", "a") as log:
+            subprocess.Popen([str(m.wake)], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+    except OSError as e:
+        say(f"cannot wake {m.name}: {e}")
+        return None
+    say(f"waking {m.name}: {why}")
+    return m
 
 
 def snapshot(o, work):
@@ -460,17 +482,26 @@ def main(argv):
             while True:
                 machine = choose(workers, o)
                 id = secrets.token_hex(8)
-                base = send(machine, s, id, project)
                 wait = o["wait"] - int(time.monotonic() - asked)
-                request = f"run {id} {project} {s['commit']} {base} {o['seconds']} {o['mib']} {o['exclusive']} {max(wait, 1)} {len(script)} {s['label']}"
-                caller = Caller(machine, id, request, script)
-                result = caller.listen()
+                caller = None
+                try:
+                    base = send(machine, s, id, project)
+                    request = f"run {id} {project} {s['commit']} {base} {o['seconds']} {o['mib']} {o['exclusive']} {max(wait, 1)} {len(script)} {s['label']}"
+                    caller = Caller(machine, id, request, script)
+                    result = caller.listen()
+                except Stop as e:
+                    # Gone before the command began, such as a machine that stopped
+                    # itself as this was sent: nothing ran, and another may take it.
+                    if e.code != LOST or (caller and caller.began) or len(workers) == 1:
+                        raise
+                    result = {"code": LOST, "kind": "lost", "message": e.message}
                 # A machine that restarts (an update) loses what waits there. None of it
                 # ran, so it goes again, with what is left of its wait.
                 sent += 1
-                if result["code"] != LOST or caller.began or wait <= 1 or sent > 3:
+                if result["code"] != LOST or (caller and caller.began) or wait <= 1 or sent > 3:
                     break
                 say("the machine lost it before it started; sending it again")
+                machine.close()
             if result["kind"] != "exit":
                 say(result["message"] or result["kind"])
             elif result["message"]:
