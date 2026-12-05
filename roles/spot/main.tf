@@ -1,0 +1,94 @@
+# The spot units and all they need, in AWS and Cloudflare (README.md). Run it
+# through ./spot.sh (task spot:plan, task spot:apply): its state and the
+# secrets in it live outside the repository.
+
+terraform {
+  required_version = ">= 1.10"
+  required_providers {
+    aws        = { source = "hashicorp/aws", version = "~> 6.0" }
+    cloudflare = { source = "cloudflare/cloudflare", version = "~> 5.0" }
+    tls        = { source = "hashicorp/tls", version = "~> 4.0" }
+  }
+  backend "local" {} # its path from spot.sh
+}
+
+provider "aws" {
+  region = var.region
+  default_tags { tags = { "tux.bd" = "roles/spot" } }
+}
+
+provider "cloudflare" {} # CLOUDFLARE_API_TOKEN, from spot.sh
+
+variable "units" {
+  description = "The units, by name: the zone each lives in (two, so one short of capacity leaves the other) and its tunnel (ssh-<n>, ../../docs/fabric.md)"
+  type        = map(object({ zone = string, tunnel = string }))
+  default = {
+    n7 = { zone = "ap-south-1b", tunnel = "ssh-8" }
+    n8 = { zone = "ap-south-1c", tunnel = "ssh-9" }
+  }
+}
+
+variable "region" {
+  description = "Mumbai: the cheapest spot prices for these, and near"
+  type        = string
+  default     = "ap-south-1"
+}
+
+variable "type" {
+  description = "8 Graviton4 cores and 32 GiB, as guest.conf expects"
+  type        = string
+  default     = "m8g.2xlarge"
+}
+
+variable "disk" {
+  description = "GiB, paid for while stopped too"
+  type        = number
+  default     = 64
+}
+
+variable "revision" {
+  description = "The commit of this repository on GitHub that a new unit's first start builds (spot.sh: origin/main)"
+  type        = string
+}
+
+variable "domain" {
+  description = "The Cloudflare zone the units' names are in"
+  type        = string
+  default     = "audacioustux.com"
+}
+
+variable "alert_email" {
+  description = "Where the budget's warnings go (spot.sh: from ~/.config/tux.bd/spot.env, not git)"
+  type        = string
+}
+
+variable "budget" {
+  description = "USD a month: past half of it, all of it, or a forecast of all of it, a warning; nothing stops"
+  type        = number
+  default     = 75
+}
+
+output "units" {
+  description = "Each unit's instance, name in Cloudflare and devbox host key: what place.sh gives the developer"
+  value = { for name, u in aws_instance.unit : name => {
+    instance = u.id
+    hostname = cloudflare_zero_trust_access_application.unit[name].domain
+    host_key = trimspace(tls_private_key.devbox[name].public_key_openssh)
+  } }
+}
+
+output "region" {
+  value = var.region
+}
+
+output "pool_access" {
+  description = "The service token the developer's forwards show Access"
+  sensitive   = true
+  value       = { id = cloudflare_zero_trust_access_service_token.pool.client_id, secret = cloudflare_zero_trust_access_service_token.pool.client_secret }
+}
+
+output "wake_key" {
+  description = "A key that may start the units and do nothing else"
+  sensitive   = true
+  value       = { id = aws_iam_access_key.wake.id, secret = aws_iam_access_key.wake.secret }
+}

@@ -1,0 +1,76 @@
+# A spot unit (README.md): NixOS on EC2 with the newest kernel, Docker, and the
+# devbox of ../guest, as on every worker. Who it is (its name, its tunnel's
+# token, its devbox's host key) came once, from user data, to /var/lib/spot.
+{ lib, pkgs, modulesPath, repo, ... }:
+
+let
+  script = name: inputs: lib.getExe (pkgs.writeShellApplication {
+    inherit name;
+    runtimeInputs = inputs;
+    text = builtins.readFile ./${name}.sh;
+  });
+in
+{
+  imports = [ "${modulesPath}/virtualisation/amazon-image.nix" ];
+
+  system.stateVersion = "26.05";
+  boot.kernelPackages = pkgs.linuxPackages_latest;
+  # The kernel's own ENA driver: amazon-image's newer one is built from source,
+  # and may not build yet for the newest kernel; a unit that cannot build its
+  # system stays on the stock one.
+  boot.extraModulePackages = lib.mkForce [ ];
+  boot.loader.grub.configurationLimit = 5;
+  time.timeZone = "UTC";
+
+  # User data is read once, by the stock image's first start (user-data.sh).
+  virtualisation.amazon-init.enable = false;
+
+  virtualisation.docker = {
+    enable = true;
+    daemon.settings.log-driver = "local"; # rotated, compressed
+    # Old images and build cache; volumes stay.
+    autoPrune = { enable = true; dates = "weekly"; flags = [ "--filter" "until=168h" ]; };
+  };
+
+  nix.settings = {
+    experimental-features = [ "nix-command" "flakes" ];
+    auto-optimise-store = true;
+  };
+  nix.gc = { automatic = true; dates = "weekly"; options = "--delete-older-than 14d"; };
+
+  # sshd (from amazon-image) is for the owner only, by key, through the
+  # account's Instance Connect Endpoint: the security group lets nothing else in.
+  services.openssh.settings.PasswordAuthentication = false;
+
+  systemd.services.guest = {
+    description = "The devbox, its proxy and its tunnel (../guest)";
+    wantedBy = [ "multi-user.target" ];
+    requires = [ "docker.service" ];
+    after = [ "docker.service" "network-online.target" ];
+    wants = [ "network-online.target" ];
+    # A new system takes effect at the next start: no run is cut off.
+    restartIfChanged = false;
+    environment = {
+      COMPOSE_FILE = "${repo}/roles/spot/compose.yaml";
+      CHECK = "${repo}/roles/guest/check.sh";
+    };
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+      ExecStart = script "guest" [ pkgs.docker pkgs.coreutils pkgs.gnugrep pkgs.gawk ];
+      TimeoutStartSec = "1h"; # the first start builds the images
+    };
+  };
+
+  systemd.services.idle = {
+    description = "Stop this machine once nothing has run or waited in it for a while";
+    serviceConfig = {
+      Type = "oneshot";
+      ExecStart = script "idle" [ pkgs.docker pkgs.jq pkgs.coreutils pkgs.systemd ];
+    };
+  };
+  systemd.timers.idle = {
+    wantedBy = [ "timers.target" ];
+    timerConfig = { OnBootSec = "1min"; OnUnitActiveSec = "1min"; };
+  };
+}

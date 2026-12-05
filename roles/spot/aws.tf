@@ -1,0 +1,176 @@
+# AWS: the region's defaults, a budget, and the units with the little they need.
+
+# Every new disk encrypted; the metadata service only with a token, and only
+# one hop away, so not from a container.
+resource "aws_ebs_encryption_by_default" "on" {
+  enabled = true
+}
+
+resource "aws_ec2_instance_metadata_defaults" "strict" {
+  http_tokens                 = "required"
+  http_put_response_hop_limit = 1
+}
+
+resource "aws_budgets_budget" "month" {
+  name         = "tux.bd"
+  budget_type  = "COST"
+  limit_amount = tostring(var.budget)
+  limit_unit   = "USD"
+  time_unit    = "MONTHLY"
+
+  dynamic "notification" {
+    for_each = { half = ["ACTUAL", 50], all = ["ACTUAL", 100], forecast = ["FORECASTED", 100] }
+    content {
+      comparison_operator        = "GREATER_THAN"
+      notification_type          = notification.value[0]
+      threshold                  = notification.value[1]
+      threshold_type             = "PERCENTAGE"
+      subscriber_email_addresses = [var.alert_email]
+    }
+  }
+}
+
+# The stock NixOS image; a unit's first start makes it ours (user-data.sh).
+data "aws_ami" "nixos" {
+  owners      = ["427812963091"] # NixOS
+  most_recent = true
+  filter {
+    name   = "name"
+    values = ["nixos/26.05*"]
+  }
+  filter {
+    name   = "architecture"
+    values = ["arm64"]
+  }
+}
+
+data "aws_subnet" "unit" {
+  for_each          = var.units
+  availability_zone = each.value.zone
+  default_for_az    = true
+}
+
+locals {
+  vpc = one(distinct([for s in data.aws_subnet.unit : s.vpc_id]))
+}
+
+# Out to anywhere (its tunnel, GitHub, registries); in, only the owner's ssh
+# through the Instance Connect Endpoint below. Everything else reaches a unit
+# through its tunnel.
+resource "aws_security_group" "unit" {
+  name        = "spot-unit"
+  description = "Spot units: out anywhere; in only ssh from the Instance Connect Endpoint"
+  vpc_id      = local.vpc
+}
+
+resource "aws_vpc_security_group_egress_rule" "unit_out" {
+  security_group_id = aws_security_group.unit.id
+  ip_protocol       = "-1"
+  cidr_ipv4         = "0.0.0.0/0"
+}
+
+resource "aws_vpc_security_group_ingress_rule" "unit_admin" {
+  security_group_id            = aws_security_group.unit.id
+  ip_protocol                  = "tcp"
+  from_port                    = 22
+  to_port                      = 22
+  referenced_security_group_id = aws_security_group.admin.id
+}
+
+resource "aws_security_group" "admin" {
+  name        = "spot-admin"
+  description = "The Instance Connect Endpoint: ssh to the units, nothing else"
+  vpc_id      = local.vpc
+}
+
+resource "aws_vpc_security_group_egress_rule" "admin_ssh" {
+  security_group_id            = aws_security_group.admin.id
+  ip_protocol                  = "tcp"
+  from_port                    = 22
+  to_port                      = 22
+  referenced_security_group_id = aws_security_group.unit.id
+}
+
+# The owner's way to a unit's host (task spot:ssh): no public port, no charge.
+resource "aws_ec2_instance_connect_endpoint" "admin" {
+  subnet_id          = data.aws_subnet.unit[sort(keys(var.units))[0]].id
+  security_group_ids = [aws_security_group.admin.id]
+  preserve_client_ip = false
+}
+
+resource "aws_key_pair" "admin" {
+  key_name   = "spot-admin"
+  public_key = file(pathexpand("~/.ssh/spot_admin.pub"))
+}
+
+# Each devbox's ssh host key, known to the developer before the unit first starts.
+resource "tls_private_key" "devbox" {
+  for_each  = var.units
+  algorithm = "ED25519"
+}
+
+# A persistent spot request that stops, not ends, the machine: its disk, and
+# with it the built devbox and the projects' caches, outlive each stop. The
+# unit stops itself when idle (idle.sh); `remote` starts it (place.sh).
+resource "aws_instance" "unit" {
+  for_each                             = var.units
+  ami                                  = data.aws_ami.nixos.id
+  instance_type                        = var.type
+  subnet_id                            = data.aws_subnet.unit[each.key].id
+  vpc_security_group_ids               = [aws_security_group.unit.id]
+  key_name                             = aws_key_pair.admin.key_name
+  associate_public_ip_address          = true # for its way out; nothing listens on it
+  instance_initiated_shutdown_behavior = "stop"
+
+  instance_market_options {
+    market_type = "spot"
+    spot_options {
+      spot_instance_type             = "persistent"
+      instance_interruption_behavior = "stop"
+    }
+  }
+
+  metadata_options {
+    http_endpoint               = "enabled"
+    http_tokens                 = "required"
+    http_put_response_hop_limit = 1
+  }
+
+  root_block_device {
+    volume_type = "gp3"
+    volume_size = var.disk
+    encrypted   = true
+  }
+
+  user_data = templatefile("${path.module}/user-data.sh", {
+    node         = each.key
+    revision     = var.revision
+    tunnel_token = data.cloudflare_zero_trust_tunnel_cloudflared_token.unit[each.key].token
+    host_key     = tls_private_key.devbox[each.key].private_key_openssh
+  })
+
+  tags = { Name = each.key }
+
+  # A newer stock image or commit is for new units: one that exists updates itself.
+  lifecycle {
+    ignore_changes = [ami, user_data]
+  }
+}
+
+# What `remote` wakes a unit with.
+resource "aws_iam_user" "wake" {
+  name = "spot-wake"
+}
+
+resource "aws_iam_user_policy" "wake" {
+  name = "start-the-units"
+  user = aws_iam_user.wake.name
+  policy = jsonencode({
+    Version   = "2012-10-17"
+    Statement = [{ Effect = "Allow", Action = "ec2:StartInstances", Resource = [for u in aws_instance.unit : u.arn] }]
+  })
+}
+
+resource "aws_iam_access_key" "wake" {
+  user = aws_iam_user.wake.name
+}

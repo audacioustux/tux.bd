@@ -1,0 +1,41 @@
+# yaml-language-server: $schema=https://taskfile.dev/schema.json
+# The spot units (README.md), from the laptop's admin account. The root
+# Taskfile includes this in this folder; the logic is ./spot.sh.
+version: "3"
+
+tasks:
+  setup:
+    desc: "Once: the Cloudflare API token (hidden) and the email for the budget's warnings"
+    interactive: true
+    cmd: ./spot.sh setup
+
+  plan:
+    desc: What apply would change in AWS and Cloudflare; changes nothing
+    cmd: ./spot.sh plan
+
+  apply:
+    desc: Make AWS and Cloudflare as these files say (shows the plan and asks first)
+    interactive: true
+    cmd: ./spot.sh apply
+
+  place:
+    desc: "After apply: let `remote` (dev) use the units: forwards, host keys, wake scripts (sudo)"
+    interactive: true
+    cmd: ./spot.sh place
+
+  status:
+    desc: Each unit's state and spot request
+    cmd: ./spot.sh status
+
+  start:
+    desc: "Start a unit by hand: task spot:start -- n7 (remote starts them when needed)"
+    cmd: ./spot.sh start {{.CLI_ARGS}}
+
+  stop:
+    desc: "Stop a unit by hand, cutting off what runs: task spot:stop -- n7 (they stop themselves when idle)"
+    cmd: ./spot.sh stop {{.CLI_ARGS}}
+
+  ssh:
+    desc: "Root on a unit's host: task spot:ssh -- n7 [COMMAND]"
+    interactive: true
+    cmd: ./spot.sh ssh {{.CLI_ARGS}}

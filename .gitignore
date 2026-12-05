@@ -2,6 +2,13 @@
 *.local.*
 !*.local.*.example
 
+# OpenTofu's state (it holds secrets) and providers: roles/spot/spot.sh keeps
+# them in ~/.local/state; these stop a stray run here from reaching git.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+
 # Secret env files
 *.env
 *.env.*

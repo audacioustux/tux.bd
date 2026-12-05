@@ -1,0 +1,88 @@
+# spot: workers in AWS that run only while there is work
+
+Spot machines in AWS, called units (`n7`, `n8`), each a worker for `remote`
+(`../remote`) like n4: the same devbox in the same three containers
+(`../guest`), on NixOS with the newest kernel. A unit stops itself after 15
+minutes with nothing to do; `remote` starts it again when runs wait and no
+worker has room. Free workers come first, so the units take only the overflow.
+
+    remote ──► n4, n5 (always there) ──► full, and runs wait ──► wake n7 ──► n7 takes the next runs
+                                                     n7 idle for 15 minutes ──► n7 stops itself
+
+| File | What |
+|---|---|
+| `main.tf`, `aws.tf`, `cloudflare.tf` | OpenTofu: the units, their tunnels, names and Access, and the account's defaults |
+| `user-data.sh` | a unit's first start: its identity, then `nixos-rebuild` to `unit.nix` and a reboot |
+| `flake.nix`, `unit.nix` | the unit's system: kernel `linuxPackages_latest`, Docker, `guest.service`, `idle.timer` |
+| `guest.sh` | at every start: build and start the devbox (`compose.yaml`, `guest.conf`), prove isolation (`../guest/check.sh`), then the tunnel |
+| `idle.sh` | each minute: nothing running or waiting for 15 minutes, so power off (a stop) |
+| `spot.sh`, `Taskfile.yml` | everything above, from the laptop's admin account: `task spot:…` |
+
+## What it costs (Mumbai, December 2026)
+
+| | per unit |
+|---|---|
+| m8g.2xlarge spot (8 cores, 32 GiB), while running | about $0.11 an hour (on-demand $0.26, the most it can cost) |
+| its public IPv4 address, while running | $0.005 an hour |
+| 64 GiB gp3 disk, always | $5.84 a month |
+| Instance Connect Endpoint, budget, Cloudflare | nothing |
+
+Two units stopped: about $12 a month. Each hour one runs: about 12 cents. A
+budget warns by email past $37.50, $75, and a forecast of $75 a month;
+nothing stops on its own account, so watch the email.
+
+## Once
+
+1. `aws login` (with `--remote` where no browser opens) as an administrator.
+2. A Cloudflare API token, made in the dashboard (My Profile, API Tokens), that may:
+   Account: Cloudflare Tunnel (edit), Access: Apps and Policies (edit), Access:
+   Service Tokens (edit); Zone `audacioustux.com`: DNS (edit), Zone (read).
+3. `task spot:setup`: the token, hidden, and the email for the budget's warnings,
+   to `~/.config/tux.bd` (mode 700).
+4. `task spot:plan`, then `task spot:apply`, which shows the plan and asks. A
+   new unit builds what `origin/main` has, so push first.
+5. `task spot:place` (sudo): for dev, each unit's forward on `127.0.0.1:22NN`,
+   its devbox host key, its line in `address`, its wake script, and the two
+   secrets these need (a service token for Access, a key that may only start
+   the units), which only dev can read. dev's `aws` comes from `../account`.
+
+A unit's first start takes 10 to 20 minutes: the new system, a reboot, then the
+devbox's images. Later starts take one or two.
+
+## Day to day
+
+- `task spot:status`: each unit's state; `remote --status` (as dev) says
+  "asleep" for a stopped one.
+- `task spot:start -- n7`, `task spot:stop -- n7`: by hand. A stop cuts off what
+  runs; the unit stops itself when idle anyway.
+- `task spot:ssh -- n7`: root on the unit's host, through the endpoint, with
+  `~/.ssh/spot_admin`. On it: `journalctl -u guest -u idle`,
+  `systemctl stop idle.timer` to keep it up while looking.
+- More units: a line in `units` (`main.tf`), then plan, apply, place.
+
+## How it holds together
+
+- **Identity, once.** User data carries the unit's name, its tunnel's token and
+  its devbox's ssh host key (made by OpenTofu, so dev knows it before the first
+  start). The stock image's first start writes them to `/var/lib/spot`
+  (root only) and builds `unit.nix`; that system reads no user data again.
+  OpenTofu ignores later changes to user data and to the stock image: a unit
+  is not replaced to follow them.
+- **Updates** take effect at a unit's next start (`guest.service` is not
+  restarted by a switch), so no run is cut off. For now by hand:
+  `task spot:ssh -- n7 nixos-rebuild boot --flake github:audacioustux/tux.bd/main?dir=roles/spot#unit`.
+  Next: units that update themselves to commits whose checks passed.
+- **Stopping.** Spot capacity can be taken back: AWS then stops the unit (its
+  disk stays) and starts it again when there is room; what ran there ends with
+  69 and `remote` says so. A unit that stops itself waits to be woken.
+- **Isolation**, as on every guest: the devbox reaches the internet only
+  through the proxy, which refuses private and link-local addresses, so not the
+  metadata service, which also answers only one hop away. The security group
+  lets in only ssh from the endpoint; the unit has no AWS role.
+- **Secrets**: OpenTofu's state holds the tunnel tokens, host keys, the service
+  token and the wake key, in `~/.local/state/tux.bd/spot` (mode 700), outside
+  the repository. `spot.sh` never prints them; `place` writes dev's straight
+  to dev's files. Agents that run `remote` can read the wake key: it can start
+  the units, which then stop on their own.
+- **Removing** a unit: its line out of `units`, then plan and apply. Check
+  `task spot:status` afterwards for a spot request left open.

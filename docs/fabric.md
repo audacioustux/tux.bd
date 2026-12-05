@@ -36,6 +36,7 @@ reused.
 | `ssh-5` | iMac (backup target) | iMac, `imac/setup-tunnel.sh` | `ssh://localhost:22` | created; token pending |
 | `ssh-6` | n5, devbox on a second Mac | its own container, `../roles/guest` | `ssh://devbox:2222` | to be created; in ssh-4's Access app, so the same service token serves both |
 | `ssh-7` | n6, devbox on the Mac mini | its own container, `../roles/guest` | `ssh://devbox:2222` | to be created; in ssh-4's Access app, like ssh-6 |
+| `ssh-8`, `ssh-9` | n7, n8: spot units in AWS | their own containers, `../roles/spot` | `ssh://devbox:2222` | OpenTofu makes the tunnels, names and Access apps; the service token "pool from dev" |
 
 Renaming a tunnel keeps its ID and token, so ssh-1 and ssh-2 change only in
 the dashboard. A new tunnel's token goes in a root-only file on its host

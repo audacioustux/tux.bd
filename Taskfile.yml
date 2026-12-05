@@ -8,6 +8,7 @@ includes:
   n4: { taskfile: roles/guest/Taskfile.yml, dir: nodes/n4, vars: { NODE: n4, TUNNEL: ssh-4 } }
   n5: { taskfile: roles/guest/Taskfile.yml, dir: nodes/n5, vars: { NODE: n5, TUNNEL: ssh-6 } }
   n6: { taskfile: roles/guest/Taskfile.yml, dir: nodes/n6, vars: { NODE: n6, TUNNEL: ssh-7 } }
+  spot: { taskfile: roles/spot/Taskfile.yml, dir: roles/spot }
 
 tasks:
   default:
@@ -17,7 +18,7 @@ tasks:
 
   lint:
     desc: Check every script with ShellCheck
-    cmd: shellcheck $(git ls-files '*.sh' 'images/devbox/hooks/*')
+    cmd: shellcheck $(git ls-files '*.sh' 'images/devbox/hooks/*' ':!roles/spot/user-data.sh')
 
   test:
     desc: Test `remote`, both halves (about two minutes)

@@ -185,8 +185,9 @@ in
     programs.direnv.enable = true;
 
     # bubblewrap: relay's job sandbox. gh: git's credential helper.
-    # cloudflared: ssh to machines behind Access.
-    environment.systemPackages = with pkgs; [ bubblewrap cloudflared curl gh git mise perf rsync ];
+    # cloudflared: ssh to machines behind Access. awscli2: `remote` wakes the
+    # spot units with it (../spot).
+    environment.systemPackages = with pkgs; [ awscli2 bubblewrap cloudflared curl gh git mise perf rsync ];
 
     # An account is not a trusted Nix user (that amounts to root), so the caches
     # it may use are named here.

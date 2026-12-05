@@ -1,0 +1,5 @@
+# A spot unit's devbox: ../guest, with the unit's limits. Its name (the project's
+# and GUEST_NODE) comes from the unit: guest.sh.
+include:
+  - path: ../guest/compose.yaml
+    env_file: guest.conf
