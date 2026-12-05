@@ -1,0 +1,34 @@
+# What must hold before anything acts on a commit: the laptop pushes main every
+# day, and workers will update themselves only to commits whose checks passed.
+# Tools come from the repository's own nixpkgs pin (images/flake.lock).
+name: checks
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - name: tools
+        run: nix profile install --inputs-from ./images nixpkgs#go-task nixpkgs#shellcheck nixpkgs#python3 nixpkgs#git nixpkgs#jq nixpkgs#opentofu
+      - run: task lint
+      - run: task test
+      - run: task spot:check
+
+  # The images every worker builds, for the machines they run on (arm64).
+  images:
+    runs-on: ubuntu-24.04-arm
+    strategy:
+      matrix:
+        image: [devbox, proxy]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - run: docker build --build-arg IMAGE=${{ matrix.image }} ${{ matrix.image == 'devbox' && '--build-arg STORE=/system/nix/store' || '' }} images

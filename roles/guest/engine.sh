@@ -11,6 +11,7 @@
 # Remove:  launchctl bootout gui/$(id -u)/tux.guest.engine
 #          rm -rf ~/.guest ~/Library/LaunchAgents/tux.guest.engine.plist
 set -eu
+# shellcheck source=/dev/null # the node's, beside where this runs
 . ./guest.conf
 root=$HOME/.guest label=tux.guest.engine
 mkdir -p "$root/bin" "$root/docker/cli-plugins" "$root/empty" "$root/download"
@@ -79,6 +80,7 @@ EOF
 launchctl bootout "gui/$(id -u)/$label" 2> /dev/null && sleep 10 || true
 launchctl bootstrap "gui/$(id -u)" "$plist"
 
+# shellcheck source=/dev/null # written above
 . "$root/env"
 echo "engine: starting (the first start downloads the VM's system)"
 tries=0
