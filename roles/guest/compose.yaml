@@ -19,7 +19,9 @@ services:
     build:
       context: ../../images
       args: { IMAGE: devbox, STORE: /system/nix/store }
-    hostname: ${NODE:?the node's name, from its guest.conf}
+    # GUEST_*: from the node's guest.conf. A variable of the shell wins over it,
+    # so none has a name a shell sets (nix-shell's TMP is a folder).
+    hostname: ${GUEST_NODE:?the node's name, from its guest.conf}
     networks: [tunnel, inside]
     # an isolated bridge still gives the host an IPv6 link-local address
     sysctls: { net.ipv6.conf.all.disable_ipv6: 1, net.ipv6.conf.default.disable_ipv6: 1 }
@@ -29,10 +31,10 @@ services:
       - workspaces:/workspaces
     # smaller than the memory limit: filling it is an error for one run, not the
     # end of the container
-    tmpfs: ["/tmp:exec,mode=1777,size=${TMP:?}"]
-    mem_limit: ${MEMORY:?}
-    memswap_limit: ${MEMORY:?}
-    cpus: ${CPUS:?}
+    tmpfs: ["/tmp:exec,mode=1777,size=${GUEST_TMP:?}"]
+    mem_limit: ${GUEST_MEMORY:?}
+    memswap_limit: ${GUEST_MEMORY:?}
+    cpus: ${GUEST_CPUS:?}
     pids_limit: 4096
 
   cloudflared:
