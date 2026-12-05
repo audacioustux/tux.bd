@@ -42,6 +42,9 @@ from pathlib import Path
 
 HOME = Path(os.environ.get("REMOTE_HOME", Path.home() / ".local/share/remote"))  # key, known_hosts, address, PROJECT.sh
 RETRY = float(os.environ.get("REMOTE_RETRY", 50))  # seconds to come back in; the machine waits 60
+STATE = Path(os.environ.get("REMOTE_STATE", Path.home() / ".local/state/remote"))  # which machines slept, and when they were woken
+WAKE_WAITING = int(os.environ.get("REMOTE_WAKE_WAITING", 2))  # runs waiting, with no room anywhere, before a sleeping machine is woken
+WAKE_PAUSE = 300  # seconds a woken machine has to answer before the next one is woken
 REFUSED, LOST, CANCELLED = 2, 69, 130
 
 EXAMPLES = r"\.env\.(example|sample|template|dist)$"
@@ -115,6 +118,8 @@ class Machine:
         *name, address, port = line.split()
         self.name = name[0] if name else "remote"
         self.address, self.control = address, work / f"ssh-{self.name}"
+        wake = HOME / "wake" / self.name  # a machine that can be woken may be asleep
+        self.wake = wake if os.access(wake, os.X_OK) else None
         self.options = ["-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-i", str(HOME / "key"), "-o", f"UserKnownHostsFile={HOME / 'known_hosts'}", "-o", f"HostKeyAlias={self.name}"]
         self.options += ["-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=20", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3", "-o", "LogLevel=ERROR", "-F", "none", "-p", port]
         self.master = None
@@ -196,9 +201,10 @@ def each(workers, function):
 
 def choose(workers, o):
     """Where a run goes: of the machines it fits on now, the one with the most
-    memory free; if none, the one with the fewest waiting. One that does not
-    answer is left out, unless none does: then the first, which is tried for a
-    while as when there is only one."""
+    memory free, those that are always there before those that can be woken; if
+    none, the one with the fewest waiting. One that does not answer is left out,
+    unless none does: then the first, which is tried for a while as when there is
+    only one. When runs queue with no room anywhere, a sleeping one is woken."""
     if len(workers) == 1:
         workers[0].connect()
         return workers[0]
@@ -212,14 +218,22 @@ def choose(workers, o):
                 return json.loads(r.stdout)
         return None
 
-    rooms = dict(zip(workers, each(workers, room)))
+    awake = [m for m in workers if not (m.wake and asleep(m))]
+    rooms = dict.fromkeys(workers) | dict(zip(awake, each(awake, room)))
+    for m in workers:
+        if m.wake:
+            slept(m, rooms[m] is None)
     answered = [m for m in workers if rooms[m] and o["mib"] <= rooms[m]["most"]] or [m for m in workers if rooms[m]]
 
-    def rank(m):
+    def now(m):
         a = rooms[m]
-        now = a["running"] < a["slots"] and not a["alone"] and not (o["exclusive"] and a["running"]) and o["mib"] <= a["free"] and not a["waiting"]
-        return (not now, a["waiting"], -a["free"])
+        return a["running"] < a["slots"] and not a["alone"] and not (o["exclusive"] and a["running"]) and o["mib"] <= a["free"] and not a["waiting"]
 
+    def rank(m):
+        return (not now(m), now(m) and m.wake is not None, rooms[m]["waiting"], -rooms[m]["free"])
+
+    if not any(now(m) for m in answered) and sum(rooms[m]["waiting"] for m in answered) >= WAKE_WAITING:
+        wake([m for m in workers if m.wake and rooms[m] is None])
     best = min(answered, key=rank) if answered else workers[0]
     for m in workers:
         if m is not best:
@@ -228,6 +242,40 @@ def choose(workers, o):
         best.connect()
     say(f"on {best.name}")
     return best
+
+
+def asleep(m):
+    """Whether it did not answer lately, and has not been woken since: then it is
+    not asked again for a minute, so that a sleeping machine costs runs nothing."""
+    with contextlib.suppress(OSError):
+        since = (STATE / f"asleep-{m.name}").stat().st_mtime
+        woken = (STATE / f"woken-{m.name}").stat().st_mtime if (STATE / f"woken-{m.name}").exists() else 0
+        return woken < since and time.time() - since < 60
+    return False
+
+
+def slept(m, yes):
+    STATE.mkdir(parents=True, exist_ok=True)
+    mark = STATE / f"asleep-{m.name}"
+    if not yes:
+        mark.unlink(missing_ok=True)
+    elif not asleep(m):
+        mark.touch()
+
+
+def wake(sleeping):
+    """Wakes the first of them, unless one woken lately has yet to answer: one
+    machine at a time, each given the time to come up."""
+    if not sleeping:
+        return
+    STATE.mkdir(parents=True, exist_ok=True)
+    marks = [STATE / f"woken-{m.name}" for m in sleeping]
+    if any(p.exists() and time.time() - p.stat().st_mtime < WAKE_PAUSE for p in marks):
+        return
+    marks[0].touch()
+    with open(STATE / "wake.log", "a") as log:
+        subprocess.Popen([str(sleeping[0].wake)], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+    say(f"waking {sleeping[0].name}: runs are waiting and there is no room")
 
 
 def snapshot(o, work):
@@ -392,7 +440,7 @@ def main(argv):
                     return 0
                 for m, text in zip(workers, each(workers, lambda m: m.once("status"))):
                     print(f"== {m.name}")
-                    print(text or "not reached", end="" if text else "\n")
+                    print(text or ("asleep" if m.wake else "not reached"), end="" if text else "\n")
                 return 0
             try:
                 os.chdir(out("git", "rev-parse", "--show-toplevel"))

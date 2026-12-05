@@ -23,6 +23,8 @@ import os, signal, sys, time
 T = os.environ["RT"]
 port = sys.argv[sys.argv.index("-p") + 1]
 far = T + "/far" + ("" if port == "22" else port)  # another port, another machine
+with open(far + ".tries", "a") as f:
+    f.write(sys.argv[-1] + "\n")
 if os.path.exists(T + "/down") or os.path.exists(far + ".down"):
     print("ssh: connect to host x port 1: Connection refused", file=sys.stderr); sys.exit(255)
 control = [a.partition("=")[2] for a in sys.argv if a.startswith("ControlPath=")][0]
@@ -52,6 +54,7 @@ class Remote(unittest.TestCase):
             "REMOTE_SCRATCH": str(self.t / "scratch"), "REMOTE_CGROUP": str(self.t / "cgroup"), "REMOTE_HOOKS": str(HOOKS),
             "REMOTE_TEMPS": f"{self.t}/tmp:{self.t}/shm",
             "REMOTE_GRACE": "10", "REMOTE_KEEP": "8", "REMOTE_RETRY": "8", "GIT_CONFIG_GLOBAL": "/dev/null",
+            "REMOTE_STATE": str(self.t / "state"),
         }
         self.repo = self.t / "repo"
         self.git("init", "-q", "-b", "main", ".")
@@ -634,6 +637,56 @@ class Remote(unittest.TestCase):
         s = self.run_("--status")
         self.assertEqual(s.returncode, 0, s.stderr)
         self.assertRegex(s.stdout, r"^== two\nnot reached\n== one\nslots 1 ")
+
+    def asleep(self, name="two"):
+        """`name` (on port 2) sleeps, and its wake script wakes it."""
+        (self.t / "far2.down").touch()
+        wake = self.t / "home/wake" / name
+        wake.parent.mkdir(exist_ok=True)
+        wake.write_text(f"#!/bin/sh\nrm {self.t}/far2.down\n")
+        wake.chmod(0o755)
+
+    def test_a_sleeping_machine_wakes_when_runs_queue_and_not_before(self):
+        self.two_machines()
+        self.asleep()
+        self.env["REMOTE_WAKE_WAITING"] = "1"
+        a = self.start("sh", "-c", "sleep 3; echo a")
+        self.until(self.is_running(1))
+        b = self.start("echo", "b")
+        self.until(lambda: "waiting: 1" in self.run_("--status").stdout)
+        self.assertTrue((self.t / "far2.down").exists(), "woken for no queue")
+        c = self.run_("echo", "c")
+        self.assertIn("waking two", c.stderr)
+        self.assertEqual((c.returncode, c.stdout), (0, "c\n"), c.stderr)
+        self.assertFalse((self.t / "far2.down").exists())
+        self.assertEqual([p.communicate(timeout=30)[0] for p in (a, b)], ["a\n", "b\n"])
+        d = self.start("sh", "-c", "sleep 3")
+        self.until(self.is_running(1))
+        e = self.run_("sh", "-c", "echo $HOME")
+        self.assertEqual(e.stdout.strip(), str(self.t / "far2"), e.stderr)
+        d.communicate(timeout=30)
+
+    def test_with_room_the_machine_that_is_always_there_goes_first(self):
+        self.two_machines("two someone@x 2", "one someone@x 22")
+        wake = self.t / "home/wake/two"
+        wake.parent.mkdir()
+        wake.write_text("#!/bin/sh\n")
+        wake.chmod(0o755)
+        r = self.run_("sh", "-c", "echo $HOME")
+        self.assertEqual(r.stdout.strip(), str(self.t / "far"), r.stderr)
+        s = self.run_("--status")
+        self.assertIn("== two\nslots 1 ", s.stdout)
+
+    def test_a_sleeping_machine_is_not_asked_again_at_once(self):
+        self.two_machines()
+        self.asleep()
+        tries = self.t / "far2.tries"
+        self.assertEqual(self.run_("true").returncode, 0)
+        self.assertTrue(tries.exists(), "asked at first")
+        tries.unlink()
+        self.assertEqual(self.run_("true").returncode, 0)
+        self.assertFalse(tries.exists(), "not asked again so soon")
+        self.assertIn("== two\nasleep", self.run_("--status").stdout)
 
     # -- the command line
 

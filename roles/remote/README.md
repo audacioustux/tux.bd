@@ -17,9 +17,16 @@ falls back to running here. `remote --help` has the options and exit codes.
 
 ## How runs share the workers
 
-- **Which worker:** one the run fits on now, the one with the most memory free;
-  if none, the one with the fewest waiting. One that does not answer is left out.
-  A run stays where it started; each worker has its own queue, below.
+- **Which worker:** one the run fits on now, the one with the most memory free,
+  those that are always there before those that can be woken; if none, the one
+  with the fewest waiting. One that does not answer is left out. A run stays
+  where it started; each worker has its own queue, below.
+- **Sleeping workers:** a worker with a script in `wake/NAME` (beside
+  `address`) may be asleep, such as a spot machine (`../spot`). When a run finds
+  no room anywhere and at least two are waiting, the first sleeping one is
+  woken, one at a time, five minutes apart at most; this run still queues where
+  it can, and later ones go to the woken machine once it answers. One that did
+  not answer is not asked again for a minute.
 - **Slots:** `~/.config/remote/slots` on the worker, a number from 1 (the default)
   to 16, read whenever a run could start. More than the cores is fine: runs
   wait on disks and databases too. Fewer slots drain; nothing is stopped. 0
