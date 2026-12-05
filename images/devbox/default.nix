@@ -7,7 +7,7 @@ let
   tools = with pkgs; [
     bashInteractive bubblewrap cacert coreutils curl diffutils direnv file findutils gawk getent gh git
     gnugrep gnused gnutar gzip jq less man mise nix nix-direnv openssh patch procps ripgrep
-    rsync unzip util-linux which xz zellij zoxide zsh
+    rsync unzip util-linux which xz zellij zip zoxide zsh
   ];
   # ../../roles/remote: what its key may run here, and the only thing. Isolated
   # (-I) from Python files and settings that a run could leave in the home.
