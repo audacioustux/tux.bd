@@ -22,7 +22,8 @@ falls back to running here. `remote --help` has the options and exit codes.
   A run stays where it started; each worker has its own queue, below.
 - **Slots:** `~/.config/remote/slots` on the worker, a number from 1 (the default)
   to 16, read whenever a run could start. More than the cores is fine: runs
-  wait on disks and databases too. Fewer slots drain; nothing is stopped.
+  wait on disks and databases too. Fewer slots drain; nothing is stopped. 0
+  holds the worker: nothing new starts (`task n4:update` waits so).
 - **The queue** is first in, first out. A run starts when a slot is free and what
   it declares (`-m`) fits beside what the others really use, in four fifths of
   the memory limit. What all declare together may be half as much again: most

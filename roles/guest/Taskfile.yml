@@ -8,6 +8,10 @@ tasks:
     desc: Build and start the devbox and its proxy
     cmd: docker compose up --detach --build devbox proxy
 
+  update:
+    desc: "After a git pull: build, hold, let what runs finish, then swap in the new devbox and check it"
+    cmd: "{{.TASKFILE_DIR}}/update.sh {{.NODE}}"
+
   check:
     desc: Prove the isolation; must end "== isolated"
     cmd: "{{.TASKFILE_DIR}}/check.sh"
@@ -19,7 +23,7 @@ tasks:
     cmd: "{{.TASKFILE_DIR}}/put-token.sh {{.NODE}} {{.TUNNEL}}"
 
   slots:
-    desc: "How many commands may run side by side: task {{.NODE}}:slots -- 2 (1 to 16; no restart)"
+    desc: "How many commands may run side by side: task {{.NODE}}:slots -- 2 (1 to 16, 0 holds; no restart)"
     cmd: docker compose exec -T devbox sh -c 'mkdir -p /home/vscode/.config/remote && echo {{.CLI_ARGS}} > /home/vscode/.config/remote/slots && cat /home/vscode/.config/remote/slots'
 
   shell:

@@ -151,7 +151,9 @@ def number(path, default=None):
 
 
 def slots():
-    return max(1, min(number(SLOTS, 1), MAX_SLOTS))
+    """0 holds the machine: nothing new starts, what runs ends as it would."""
+    n = number(SLOTS, 1)
+    return min(n, MAX_SLOTS) if n >= 0 else 1
 
 
 def fields(path):
@@ -214,6 +216,8 @@ def free(now):
 
 def fits(request, now):
     """Whether there is room for it beside what runs now."""
+    if not slots():
+        return False
     if not now:
         return True
     if request["exclusive"] or any(a["exclusive"] for a in now.values()):

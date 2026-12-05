@@ -67,6 +67,9 @@ that runs there and its results included.
 ## Change and remove
 
 Who may log in: `../../images/devbox/authorized_keys`. Its limits: the node's
-`guest.conf`. Either takes `task n4:up`, which restarts the devbox: runs in
-progress are lost. Remove everything, data and token included:
+`guest.conf`. Either takes `git pull && task n4:update`: it builds the new
+devbox while the old one serves, holds it (slots 0) until what runs has ended,
+then swaps and checks. Runs still waiting end 69, no verdict, and their callers
+send them again; a node that fails its check stays held. Remove everything,
+data and token included:
 `docker compose down --volumes` in the node's folder.

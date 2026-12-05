@@ -524,8 +524,19 @@ class Remote(unittest.TestCase):
         c = self.start("echo", "c")
         self.assertEqual([p.communicate(timeout=30)[0] for p in (a, b, c)], ["a\n", "b\n", "c\n"])
 
+    def test_none_holds_what_waits_and_not_what_runs(self):
+        a = self.start("sh", "-c", "sleep 2; echo a")
+        self.until(self.is_running(1))
+        self.slots(0)
+        self.assertEqual(self.run_("--wait", "1", "true").returncode, 75)
+        self.assertIn("slots 0 ", self.run_("--status").stdout)
+        self.assertEqual(a.communicate(timeout=30)[0], "a\n")
+        self.assertEqual(self.run_("--wait", "1", "true").returncode, 75)  # nothing runs, and still
+        self.slots(1)
+        self.assertEqual(self.run_("true").returncode, 0)
+
     def test_nonsense_in_the_slots_file_is_one(self):
-        for text in ("", "many", "0", "-3"):
+        for text in ("", "many", "-3"):
             (self.t / "far/.config/remote/slots").write_text(text)
             self.assertEqual(self.run_("true").returncode, 0)
         self.slots(99)
