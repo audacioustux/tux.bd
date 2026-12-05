@@ -28,7 +28,11 @@ fi
 # give a run that was being sent the time to arrive, then look again. A unit
 # whose devbox was never made has nothing to hold, and stops all the same.
 if [ -d "${slots%/*}" ]; then
-  cat "$slots" > "$held" 2>/dev/null || echo 8 > "$held"
+  if [ ! -s "$held" ]; then # a hold not yet undone keeps what was before it
+    was=$(cat "$slots" 2>/dev/null) || was=
+    [ "${was:-0}" != 0 ] || was=8
+    echo "$was" > "$held"
+  fi
   echo 0 > "$slots" || true
   sleep 120
   if [ "$(runs)" != 0 ]; then

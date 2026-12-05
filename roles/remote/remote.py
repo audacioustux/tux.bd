@@ -26,6 +26,7 @@ verdict. It never runs here instead.
 """
 
 import contextlib
+import fcntl
 import json
 import os
 import re
@@ -45,7 +46,7 @@ RETRY = float(os.environ.get("REMOTE_RETRY", 50))  # seconds to come back in; th
 STATE = Path(os.environ.get("REMOTE_STATE", Path.home() / ".local/state/remote"))  # which machines slept, and when they were woken
 WAKE_WAITING = int(os.environ.get("REMOTE_WAKE_WAITING", 2))  # runs waiting, with no room anywhere, before a sleeping machine is woken
 WAKE_PAUSE = 300  # seconds a woken machine has to answer before another is woken
-WAKE_AGAIN = 3600  # seconds before one that did not answer after its last wake is woken again
+WAKE_AGAIN = 3600  # seconds before one that did not answer after three wakes in a row is woken again
 REFUSED, LOST, CANCELLED = 2, 69, 130
 
 EXAMPLES = r"\.env\.(example|sample|template|dist)$"
@@ -275,21 +276,35 @@ def slept(m, yes):
         touch(m, "asleep")
 
 
+def failed(m):
+    """Wakes in a row that it did not answer after."""
+    if mark(m, "answered") >= mark(m, "woken"):
+        return 0
+    with contextlib.suppress(OSError, ValueError):
+        return int((STATE / f"woken-{m.name}").read_text())
+    return 1
+
+
 def wake(sleeping, why):
     """Wakes one of them, and returns the one coming up, if any. One at a time:
     none while one woken lately has yet to answer; else the one woken longest
     ago, so that one that cannot start (no spot capacity in its zone) does not
-    keep the others asleep. One that did not answer after its last wake waits an
-    hour: a machine that cannot come up is not paid for again and again."""
-    t = time.time()
-    coming = [m for m in sleeping if t - mark(m, "woken") < WAKE_PAUSE]
-    if coming:
-        return coming[0]
-    ready = [m for m in sleeping if t - mark(m, "woken") >= (WAKE_PAUSE if mark(m, "answered") >= mark(m, "woken") else WAKE_AGAIN)]
-    if not ready:
+    keep the others asleep. One that did not answer after three wakes in a row
+    waits an hour: a machine that cannot come up is not paid for again and again."""
+    if not sleeping:
         return None
-    m = min(ready, key=lambda m: mark(m, "woken"))
-    touch(m, "woken")
+    STATE.mkdir(parents=True, exist_ok=True)
+    with open(STATE / "wake.lock", "a") as lock:  # clients at once wake one machine, not one each
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        t = time.time()
+        coming = [m for m in sleeping if t - mark(m, "woken") < WAKE_PAUSE]
+        if coming:
+            return coming[0]
+        ready = [m for m in sleeping if t - mark(m, "woken") >= (WAKE_AGAIN if failed(m) >= 3 else WAKE_PAUSE)]
+        if not ready:
+            return None
+        m = min(ready, key=lambda m: mark(m, "woken"))
+        (STATE / f"woken-{m.name}").write_text(str(failed(m) + 1))
     try:
         with open(STATE / "wake.log", "a") as log:
             subprocess.Popen([str(m.wake)], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
@@ -486,15 +501,17 @@ def main(argv):
                 caller = None
                 try:
                     base = send(machine, s, id, project)
+                except Stop as e:
+                    # Gone between its answer and the files, such as a machine that
+                    # stopped itself as this was sent: nothing was asked of it yet.
+                    # (Once asked, a machine lost from sight may still run it: 69.)
+                    if e.code != LOST or len(workers) == 1:
+                        raise
+                    result = {"code": LOST, "kind": "lost", "message": e.message}
+                else:
                     request = f"run {id} {project} {s['commit']} {base} {o['seconds']} {o['mib']} {o['exclusive']} {max(wait, 1)} {len(script)} {s['label']}"
                     caller = Caller(machine, id, request, script)
                     result = caller.listen()
-                except Stop as e:
-                    # Gone before the command began, such as a machine that stopped
-                    # itself as this was sent: nothing ran, and another may take it.
-                    if e.code != LOST or (caller and caller.began) or len(workers) == 1:
-                        raise
-                    result = {"code": LOST, "kind": "lost", "message": e.message}
                 # A machine that restarts (an update) loses what waits there. None of it
                 # ran, so it goes again, with what is left of its wait.
                 sent += 1

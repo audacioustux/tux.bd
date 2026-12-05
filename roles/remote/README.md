@@ -25,8 +25,8 @@ falls back to running here. `remote --help` has the options and exit codes.
   `address`) may be asleep, such as a spot machine (`../spot`). When a run finds
   no room anywhere and at least two are waiting, or no other worker answers, a
   sleeping one is woken: one at a time, five minutes apart at most, the one
-  woken longest ago first, and one that did not come up after its last wake not
-  again for an hour. This run still queues where it can (with nothing else, on
+  woken longest ago first, and one that did not come up after three wakes in a
+  row not again for an hour. This run still queues where it can (with nothing else, on
   the one waking), and later ones go to the woken machine once it answers. One
   that did not answer is not asked again for a minute.
 - **Slots:** `~/.config/remote/slots` on the worker, a number from 1 (the default)

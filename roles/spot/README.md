@@ -85,8 +85,8 @@ devbox's images. Later starts take one or two.
 - **When it goes wrong**, it still stops. A first start that fails, or takes
   more than 90 minutes, powers off. Outside the machine, CloudWatch stops a unit
   that fails its status checks for 15 minutes, or that has used next to no
-  processor for 45. `remote` wakes a unit that did not come up after its last
-  wake only once an hour, and the other unit meanwhile.
+  processor for 45. `remote` wakes the other unit when one does not come up,
+  and one that failed three wakes in a row only once an hour.
 - **Isolation**, as on every guest: the devbox reaches the internet only
   through the proxy, which refuses private and link-local addresses, so not the
   metadata service, which also answers only one hop away. The security group

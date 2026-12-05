@@ -8,11 +8,23 @@ export COMPOSE_PROJECT_NAME="$node" GUEST_NODE="$node"
 volumes=/var/lib/docker/volumes
 home=$volumes/${node}_home/_data
 
+slots=$home/.config/remote/slots
+held=/var/lib/spot/held
+# idle.sh held it to stop: serve as before. First, so a start that fails below
+# cannot leave it held.
+unhold() {
+  [ -s "$held" ] && [ -d "${slots%/*}" ] || return 0
+  cp "$held" "$slots"
+  chown 1000:1000 "$slots"
+  rm -f "$held"
+}
+
 # Nothing reaches the devbox until it is the one this system builds and it is
 # checked: a run that started on the old one would end when it is replaced.
 # Stopped, the tunnel also stays down when Docker starts again with the machine.
 docker compose stop cloudflared
 [ "${1:-}" != stop ] || exit 0
+unhold
 
 docker compose build                 # the first start builds; later ones find it built
 docker compose create --no-recreate  # the volumes, for what follows
@@ -28,18 +40,15 @@ if [ ! -s "$home/.devbox/ssh_host_ed25519_key" ]; then
   install -d -m 700 -o 1000 -g 1000 "$home/.devbox"
   install -m 600 -o 1000 -g 1000 /var/lib/spot/devbox-host-key "$home/.devbox/ssh_host_ed25519_key"
 fi
-slots=$home/.config/remote/slots
 install -d -o 1000 -g 1000 "$home/.config" "${slots%/*}"
-if [ -s /var/lib/spot/held ]; then # idle.sh held it to stop: serve as before
-  cp /var/lib/spot/held "$slots"
-  rm -f /var/lib/spot/held
-elif [ ! -e "$slots" ]; then
+unhold
+if [ ! -e "$slots" ]; then
   echo 8 > "$slots" # one a core
+  chown 1000:1000 "$slots"
 fi
-chown 1000:1000 "$slots"
 
 docker compose up --detach devbox proxy
-"$CHECK"
+"$CHECK" || { sleep 30 && "$CHECK"; } # once more, for a passing hiccup on the way out
 docker compose up --detach cloudflared
 
 # What this build replaced; the build cache stays, so the next build is quick.

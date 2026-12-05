@@ -669,7 +669,7 @@ class Remote(unittest.TestCase):
         self.assertEqual(e.stdout.strip(), str(self.t / "far2"), e.stderr)
         d.communicate(timeout=30)
 
-    def test_the_one_woken_longest_ago_wakes_and_one_that_never_came_up_waits(self):
+    def test_the_one_woken_longest_ago_wakes_and_one_that_never_comes_up_waits(self):
         (self.t / "far3/.config/remote").mkdir(parents=True)
         self.two_machines()
         (self.t / "home/address").write_text("one someone@x 22\ntwo someone@x 2\nthree someone@x 3\n")
@@ -680,20 +680,30 @@ class Remote(unittest.TestCase):
             wake.write_text(f"#!/bin/sh\ntouch {self.t}/woke-{name}\n")  # and does not come up
             wake.chmod(0o755)
         self.env["REMOTE_WAKE_WAITING"] = "1"
-        a = self.start("sh", "-c", "sleep 8; echo a")
+        a = self.start("sh", "-c", "sleep 20; echo a")
         self.until(self.is_running(1))
         b = self.start("echo", "b")
         self.until(lambda: "waiting: 1" in self.run_("--status").stdout)
         c = self.start("echo", "c")
         self.until(lambda: (self.t / "woke-two").exists())
         # Five minutes on, two has not answered: three is woken, not two again.
-        old = time.time() - 400
-        os.utime(self.t / "state/woken-two", (old, old))
+        state = self.t / "state"
+        def woken(name, times, ago):
+            (state / f"woken-{name}").write_text(str(times))
+            os.utime(state / f"woken-{name}", (time.time() - ago,) * 2)
+        woken("two", 1, 400)
         d = self.start("echo", "d")
         self.until(lambda: (self.t / "woke-three").exists())
-        errors = [p.communicate(timeout=30)[1] for p in (a, b, c, d)]
+        # Two has failed three wakes in a row: though woken longest ago, it waits.
+        (self.t / "woke-three").unlink()
+        woken("two", 3, 500)
+        woken("three", 1, 400)
+        e = self.start("echo", "e")
+        self.until(lambda: (self.t / "woke-three").exists())
+        errors = [p.communicate(timeout=60)[1] for p in (a, b, c, d, e)]
         self.assertIn("waking two", errors[2])
         self.assertIn("waking three", errors[3])
+        self.assertIn("waking three", errors[4])
 
     def test_with_nothing_else_answering_a_sleeping_one_is_woken_and_used(self):
         self.two_machines()
