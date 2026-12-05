@@ -9,6 +9,7 @@ let
     runtimeInputs = inputs;
     text = builtins.readFile ./${name}.sh;
   });
+  guest = script "guest" [ pkgs.docker pkgs.coreutils pkgs.gnugrep pkgs.gawk ];
 in
 {
   imports = [ "${modulesPath}/virtualisation/amazon-image.nix" ];
@@ -25,11 +26,11 @@ in
   # User data is read once, by the stock image's first start (user-data.sh).
   virtualisation.amazon-init.enable = false;
 
+  # Old images and build cache go after each build (guest.sh), not on a timer
+  # that could empty the cache just before a start.
   virtualisation.docker = {
     enable = true;
     daemon.settings.log-driver = "local"; # rotated, compressed
-    # Old images and build cache; volumes stay.
-    autoPrune = { enable = true; dates = "weekly"; flags = [ "--filter" "until=168h" ]; };
   };
 
   nix.settings = {
@@ -57,7 +58,8 @@ in
     serviceConfig = {
       Type = "oneshot";
       RemainAfterExit = true;
-      ExecStart = script "guest" [ pkgs.docker pkgs.coreutils pkgs.gnugrep pkgs.gawk ];
+      ExecStart = guest;
+      ExecStop = "${guest} stop";
       TimeoutStartSec = "1h"; # the first start builds the images
     };
   };
@@ -67,6 +69,7 @@ in
     serviceConfig = {
       Type = "oneshot";
       ExecStart = script "idle" [ pkgs.docker pkgs.jq pkgs.coreutils pkgs.systemd ];
+      TimeoutStartSec = "10min";
     };
   };
   systemd.timers.idle = {

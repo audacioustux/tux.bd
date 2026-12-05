@@ -5,9 +5,13 @@ version: "3"
 
 tasks:
   setup:
-    desc: "Once: the Cloudflare API token (hidden) and the email for the budget's warnings"
+    desc: "Once: the admin key, the Cloudflare API token (hidden), the email for the budget's warnings"
     interactive: true
     cmd: ./spot.sh setup
+
+  check:
+    desc: "Without credentials: the files are well formed and the units' system evaluates (CI runs this)"
+    cmd: ./spot.sh check
 
   plan:
     desc: What apply would change in AWS and Cloudflare; changes nothing

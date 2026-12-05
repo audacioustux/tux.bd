@@ -151,10 +151,49 @@ resource "aws_instance" "unit" {
 
   tags = { Name = each.key }
 
-  # A newer stock image or commit is for new units: one that exists updates itself.
+  # A newer stock image or commit is for new units only (README.md, Updates). A
+  # stopped unit has no public address to read back, which must not replace it.
   lifecycle {
-    ignore_changes = [ami, user_data]
+    ignore_changes = [ami, user_data, associate_public_ip_address]
   }
+}
+
+# Outside the machine, for when what inside should stop it cannot: a system
+# that does not come up, or a stock one whose first start never began.
+resource "aws_iam_service_linked_role" "alarms" {
+  aws_service_name = "events.amazonaws.com" # lets CloudWatch stop instances
+}
+
+resource "aws_cloudwatch_metric_alarm" "unwell" {
+  for_each            = var.units
+  alarm_name          = "spot-${each.key}-unwell"
+  alarm_description   = "Stop ${each.key}: it has failed its status checks for 15 minutes"
+  namespace           = "AWS/EC2"
+  metric_name         = "StatusCheckFailed"
+  dimensions          = { InstanceId = aws_instance.unit[each.key].id }
+  statistic           = "Maximum"
+  period              = 300
+  evaluation_periods  = 3
+  threshold           = 1
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  alarm_actions       = ["arn:aws:automate:${var.region}:ec2:stop"]
+  depends_on          = [aws_iam_service_linked_role.alarms]
+}
+
+resource "aws_cloudwatch_metric_alarm" "idle" {
+  for_each            = var.units
+  alarm_name          = "spot-${each.key}-idle"
+  alarm_description   = "Stop ${each.key}: next to no processor use for 45 minutes, which idle.sh should have stopped at 17"
+  namespace           = "AWS/EC2"
+  metric_name         = "CPUUtilization"
+  dimensions          = { InstanceId = aws_instance.unit[each.key].id }
+  statistic           = "Average"
+  period              = 300
+  evaluation_periods  = 9
+  threshold           = 2
+  comparison_operator = "LessThanThreshold"
+  alarm_actions       = ["arn:aws:automate:${var.region}:ec2:stop"]
+  depends_on          = [aws_iam_service_linked_role.alarms]
 }
 
 # What `remote` wakes a unit with.

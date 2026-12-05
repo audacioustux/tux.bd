@@ -15,8 +15,8 @@ worker has room. Free workers come first, so the units take only the overflow.
 | `user-data.sh` | a unit's first start: its identity, then `nixos-rebuild` to `unit.nix` and a reboot |
 | `flake.nix`, `unit.nix` | the unit's system: kernel `linuxPackages_latest`, Docker, `guest.service`, `idle.timer` |
 | `guest.sh` | at every start: build and start the devbox (`compose.yaml`, `guest.conf`), prove isolation (`../guest/check.sh`), then the tunnel |
-| `idle.sh` | each minute: nothing running or waiting for 15 minutes, so power off (a stop) |
-| `spot.sh`, `Taskfile.yml` | everything above, from the laptop's admin account: `task spot:…` |
+| `idle.sh` | each minute: nothing running or waiting for 15 minutes, so hold, look again two minutes later, and power off (a stop) |
+| `spot.sh`, `Taskfile.yml` | everything above, from the laptop's admin account: `task spot:…`; `task spot:check` needs no credentials (CI runs it) |
 
 ## What it costs (Mumbai, December 2026)
 
@@ -25,6 +25,7 @@ worker has room. Free workers come first, so the units take only the overflow.
 | m8g.2xlarge spot (8 cores, 32 GiB), while running | about $0.11 an hour (on-demand $0.26, the most it can cost) |
 | its public IPv4 address, while running | $0.005 an hour |
 | 64 GiB gp3 disk, always | $5.84 a month |
+| two CloudWatch alarms | $0.20 a month |
 | Instance Connect Endpoint, budget, Cloudflare | nothing |
 
 Two units stopped: about $12 a month. Each hour one runs: about 12 cents. A
@@ -37,8 +38,9 @@ nothing stops on its own account, so watch the email.
 2. A Cloudflare API token, made in the dashboard (My Profile, API Tokens), that may:
    Account: Cloudflare Tunnel (edit), Access: Apps and Policies (edit), Access:
    Service Tokens (edit); Zone `audacioustux.com`: DNS (edit), Zone (read).
-3. `task spot:setup`: the token, hidden, and the email for the budget's warnings,
-   to `~/.config/tux.bd` (mode 700).
+3. `task spot:setup`: an ssh key for the units' hosts (`~/.ssh/spot_admin`), the
+   token, hidden, and the email for the budget's warnings, to `~/.config/tux.bd`
+   (mode 700).
 4. `task spot:plan`, then `task spot:apply`, which shows the plan and asks. A
    new unit builds what `origin/main` has, so push first.
 5. `task spot:place` (sudo): for dev, each unit's forward on `127.0.0.1:22NN`,
@@ -69,12 +71,22 @@ devbox's images. Later starts take one or two.
   OpenTofu ignores later changes to user data and to the stock image: a unit
   is not replaced to follow them.
 - **Updates** take effect at a unit's next start (`guest.service` is not
-  restarted by a switch), so no run is cut off. For now by hand:
+  restarted by a switch). At every start the tunnel stays down until the devbox
+  is built from this system and checked, and at every stop it goes down first,
+  so no run starts on a devbox about to be replaced. For now by hand:
   `task spot:ssh -- n7 nixos-rebuild boot --flake github:audacioustux/tux.bd/main?dir=roles/spot#unit`.
   Next: units that update themselves to commits whose checks passed.
-- **Stopping.** Spot capacity can be taken back: AWS then stops the unit (its
-  disk stays) and starts it again when there is room; what ran there ends with
-  69 and `remote` says so. A unit that stops itself waits to be woken.
+- **Stopping.** After 15 idle minutes a unit holds (slots 0: a run that arrives
+  waits, and is seen), looks again two minutes later, and powers off; a run
+  that still arrives as it goes is sent to another worker, as nothing of it ran.
+  Spot capacity can be taken back: AWS then stops the unit (its disk stays) and
+  starts it again when there is room; what ran there ends with 69. A unit that
+  stops itself waits to be woken.
+- **When it goes wrong**, it still stops. A first start that fails, or takes
+  more than 90 minutes, powers off. Outside the machine, CloudWatch stops a unit
+  that fails its status checks for 15 minutes, or that has used next to no
+  processor for 45. `remote` wakes a unit that did not come up after its last
+  wake only once an hour, and the other unit meanwhile.
 - **Isolation**, as on every guest: the devbox reaches the internet only
   through the proxy, which refuses private and link-local addresses, so not the
   metadata service, which also answers only one hop away. The security group
@@ -86,3 +98,14 @@ devbox's images. Later starts take one or two.
   the units, which then stop on their own.
 - **Removing** a unit: its line out of `units`, then plan and apply. Check
   `task spot:status` afterwards for a spot request left open.
+
+## To see once, after the first apply
+
+What the documentation suggests but this account has not shown yet:
+
+- `task spot:ssh -- n7 systemctl poweroff`, then `task spot:status`: stopped, and
+  its spot request `disabled` (not restarted by AWS); `task spot:start -- n7`
+  starts it.
+- The wake key starts a unit (dev's `~/.local/share/remote/wake/n7`).
+- The CloudWatch alarms reach `OK` while a unit works, and stop one (test with
+  `aws cloudwatch set-alarm-state --state-value ALARM`).

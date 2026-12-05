@@ -48,7 +48,7 @@ resource "cloudflare_dns_record" "unit" {
 resource "cloudflare_zero_trust_access_service_token" "pool" {
   account_id = local.account
   name       = "pool from dev"
-  duration   = "8760h"
+  duration   = "forever" # one that lapses would leave the units unreachable, and woken for nothing
 }
 
 resource "cloudflare_zero_trust_access_policy" "pool" {

@@ -1,6 +1,7 @@
 #!/bin/sh
 # The spot units, from the laptop's admin account (README.md):
-#   spot.sh setup               once: the Cloudflare API token (hidden) and the budget's email
+#   spot.sh setup               once: the admin key, the Cloudflare API token (hidden), the budget's email
+#   spot.sh check               without credentials: the files are well formed, the system evaluates
 #   spot.sh plan | apply | ...  OpenTofu, on this folder
 #   spot.sh place               let `remote` (the developer account) use the units; sudo
 #   spot.sh status              each unit's state and spot request
@@ -11,7 +12,7 @@
 # rest from ~/.config/tux.bd: nothing of it in the repository.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
-case ${1:-} in '' | -h | --help) sed -n '2,11s/^# \{0,1\}//p' "$0" && exit ;; esac
+case ${1:-} in '' | -h | --help) sed -n '2,12s/^# \{0,1\}//p' "$0" && exit ;; esac
 # The tools, from the units' nixpkgs (flake.lock), unless at hand.
 if [ -z "${SPOT_TOOLS:-}" ] && ! { command -v tofu && command -v aws && command -v jq; } >/dev/null; then
   SPOT_TOOLS=1 exec nix shell --inputs-from "$here" nixpkgs#opentofu nixpkgs#awscli2 nixpkgs#jq --command "$0" "$@"
@@ -19,6 +20,7 @@ fi
 config=${XDG_CONFIG_HOME:-$HOME/.config}/tux.bd
 state=${XDG_STATE_HOME:-$HOME/.local/state}/tux.bd/spot
 user=dev # whose `remote` uses the units
+export AWS_REGION=ap-south-1 # main.tf's region, for aws itself
 
 die() { echo "$*" >&2; exit 1; }
 
@@ -62,7 +64,7 @@ put() {
 place() {
   home=$(getent passwd "$user" | cut -d: -f6)
   remote=$home/.local/share/remote
-  [ -s "$remote/address" ] || die "$user has no $remote/address: set up remote first (../remote)"
+  sudo -u "$user" test -s "$remote/address" || die "$user has no $remote/address: set up remote first (../remote)"
   out=$(tf output -json) # holds secrets: never shown
   region=$(echo "$out" | jq -r .region.value)
   echo "$out" | jq -r '.pool_access.value | "TUNNEL_SERVICE_TOKEN_ID=\(.id)\nTUNNEL_SERVICE_TOKEN_SECRET=\(.secret)"' | put "$home/.ssh/pool-access.env" 600
@@ -93,7 +95,7 @@ exec aws ec2 start-instances --region $region --instance-ids $(unit instance) --
 WAKE
     { sudo -u "$user" grep -v "^$name " "$remote/known_hosts" || true; echo "$name $(unit host_key)"; } | put "$remote/known_hosts" 644
     sudo -u "$user" grep -q "^$name " "$remote/address" ||
-      { sudo -u "$user" cat "$remote/address"; echo "$name vscode@127.0.0.1 $port"; } | put "$remote/address" 644
+      { sudo -u "$user" awk 1 "$remote/address"; echo "$name vscode@127.0.0.1 $port"; } | put "$remote/address" 644
     sudo systemctl --user --machine "$user@" daemon-reload
     sudo systemctl --user --machine "$user@" enable --now "remote-$name.service"
     echo "$name: on 127.0.0.1:$port for $user, woken by $remote/wake/$name"
@@ -103,6 +105,8 @@ WAKE
 
 setup() {
   mkdir -p "$config" && chmod 700 "$config"
+  key=$HOME/.ssh/spot_admin # root on the units' hosts (task spot:ssh)
+  [ -s "$key" ] || ssh-keygen -q -t ed25519 -N "" -C "laptop admin to the spot units" -f "$key"
   if [ ! -s "$config/cloudflare-token" ]; then
     echo "A Cloudflare API token for audacioustux.com's account (README.md lists what it may do)."
     printf "token (hidden): "
@@ -120,15 +124,28 @@ setup() {
   echo "set up: $config"
 }
 
+check() {
+  data=$(mktemp -d)
+  trap 'rm -rf "$data"' EXIT
+  export TF_DATA_DIR="$data"
+  tofu -chdir="$here" init -backend=false -input=false >/dev/null
+  tofu -chdir="$here" fmt -check -diff
+  tofu -chdir="$here" validate
+  nix eval --raw "$here#nixosConfigurations.unit.config.system.build.toplevel.drvPath" >/dev/null
+  echo "spot: well formed, and the units' system evaluates"
+}
+
 case ${1:-} in
 setup) setup ;;
+check) check ;;
 place) place ;;
 status)
   with_aws
   # shellcheck disable=SC2016 # JMESPath, not the shell
   aws ec2 describe-instances --filters "Name=tag:tux.bd,Values=roles/spot" --output table \
     --query 'Reservations[].Instances[].{unit: Tags[?Key==`Name`]|[0].Value, state: State.Name, zone: Placement.AvailabilityZone, since: LaunchTime, instance: InstanceId}'
-  aws ec2 describe-spot-instance-requests --filters "Name=tag:tux.bd,Values=roles/spot" --output table \
+  # every spot request in the region not yet closed: after a unit is removed, none of its may be left
+  aws ec2 describe-spot-instance-requests --filters "Name=state,Values=open,active,disabled" --output table \
     --query 'SpotInstanceRequests[].{instance: InstanceId, request: State, status: Status.Code}'
   ;;
 start | stop)
