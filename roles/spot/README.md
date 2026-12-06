@@ -34,7 +34,8 @@ nothing stops on its own account, so watch the email.
 
 ## Once
 
-1. `aws login` (with `--remote` where no browser opens) as an administrator.
+1. `task spot:login` as an administrator: `aws login --remote`, with the aws this
+   folder pins (the laptop's own is older and has no `login`).
 2. A Cloudflare API token, made in the dashboard (My Profile, API Tokens), that may:
    Account: Cloudflare Tunnel (edit), Access: Apps and Policies (edit), Access:
    Service Tokens (edit); Zone `audacioustux.com`: DNS (edit), Zone (read).

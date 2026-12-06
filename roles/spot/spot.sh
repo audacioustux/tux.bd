@@ -1,6 +1,7 @@
 #!/bin/sh
 # The spot units, from the laptop's admin account (README.md):
 #   spot.sh setup               once: the admin key, the Cloudflare API token (hidden), the budget's email
+#   spot.sh login               aws login --remote, with the pinned aws (the laptop's has no login)
 #   spot.sh check               without credentials: the files are well formed, the system evaluates
 #   spot.sh plan | apply | ...  OpenTofu, on this folder
 #   spot.sh place               let `remote` (the developer account) use the units; sudo
@@ -12,9 +13,10 @@
 # rest from ~/.config/tux.bd: nothing of it in the repository.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
-case ${1:-} in '' | -h | --help) sed -n '2,12s/^# \{0,1\}//p' "$0" && exit ;; esac
-# The tools, from the units' nixpkgs (flake.lock), unless at hand.
-if [ -z "${SPOT_TOOLS:-}" ] && ! { command -v tofu && command -v aws && command -v jq; } >/dev/null; then
+case ${1:-} in '' | -h | --help) sed -n '2,13s/^# \{0,1\}//p' "$0" && exit ;; esac
+# The tools, always from the units' nixpkgs (flake.lock): the laptop's own aws
+# is older and has no `aws login`.
+if [ -z "${SPOT_TOOLS:-}" ]; then
   SPOT_TOOLS=1 exec nix shell --inputs-from "$here" nixpkgs#opentofu nixpkgs#awscli2 nixpkgs#jq --command "$0" "$@"
 fi
 config=${XDG_CONFIG_HOME:-$HOME/.config}/tux.bd
@@ -25,8 +27,17 @@ export AWS_REGION=ap-south-1 # main.tf's region, for aws itself
 die() { echo "$*" >&2; exit 1; }
 
 with_aws() {
-  credentials=$(aws configure export-credentials --format env) || die "AWS: aws login first (--remote without a browser here)"
+  credentials=$(aws configure export-credentials --format env) || die "AWS: log in first: task spot:login"
   eval "$credentials"
+}
+
+# A new account may run few spot vCPUs, or none: each unit takes 8 (main.tf).
+quota() {
+  q=L-34B43A08 # All Standard (A, C, D, H, I, M, R, T, Z) Spot Instance Requests
+  have=$(aws service-quotas get-service-quota --service-code ec2 --quota-code $q --query Quota.Value --output text 2>/dev/null ||
+    aws service-quotas get-aws-default-service-quota --service-code ec2 --quota-code $q --query Quota.Value --output text 2>/dev/null) ||
+    have="unknown (AWS would not say)"
+  echo "spot vCPUs this account may run in $AWS_REGION: ${have%.*}; each unit takes 8" >&2
 }
 
 tf() {
@@ -45,6 +56,7 @@ tf() {
     echo "note: origin/main has no roles/spot yet, so a new unit could not build: push before apply" >&2
   mkdir -p "$state" && chmod 700 "$state"
   tofu -chdir="$here" init -input=false -backend-config="path=$state/terraform.tfstate" >/dev/null
+  case $1 in plan | apply) quota ;; esac
   tofu -chdir="$here" "$@"
 }
 
@@ -138,6 +150,10 @@ check() {
 
 case ${1:-} in
 setup) setup ;;
+login)
+  aws login --remote
+  aws sts get-caller-identity --query Arn --output text
+  ;;
 check) check ;;
 place) place ;;
 status)
