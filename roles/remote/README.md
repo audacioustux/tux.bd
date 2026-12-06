@@ -50,6 +50,9 @@ falls back to running here. `remote --help` has the options and exit codes.
 - **Starting points:** a send carries only what changed since a starting point
   the worker has: its merge base with `origin/main`. The worker keeps the
   newest 8 of each project, named after its `origin`.
+- **Sends take turns:** at most 3 at once from one machine (`REMOTE_SENDS`), as
+  each packs what changed since its starting point, often a hundred MB. The
+  others wait. A sandboxed caller takes part too: a turn is no file.
 - **Each slot** has its own checkout with its own `node_modules`, kept while the
   lockfile and the tools' versions are the same: an install adds what a
   lockfile adds, but leaves what it dropped. `REMOTE_SLOT` tells `PROJECT.sh`

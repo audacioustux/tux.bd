@@ -713,6 +713,24 @@ class Remote(unittest.TestCase):
         self.assertEqual((r.returncode, r.stdout.strip()), (0, str(self.t / "far2")), r.stderr)
         self.assertIn("waking two: nothing else answers", r.stderr)
 
+    def test_sends_take_turns_and_a_holder_that_dies_frees_its_turn(self):
+        hold = ("import importlib.util as u, sys, time\n"
+                "s = u.spec_from_file_location('client', sys.argv[1]); c = u.module_from_spec(s); s.loader.exec_module(c)\n"
+                "with c.turn():\n    print('in', flush=True)\n    time.sleep(float(sys.argv[2]))\n")
+
+        def client(seconds):
+            p = subprocess.Popen([sys.executable, "-c", hold, str(HERE / "remote.py"), seconds], env=self.env | {"REMOTE_SENDS": "1"}, stdout=subprocess.PIPE, text=True)
+            self.procs.append(p)
+            return p
+
+        first = client("60")
+        self.assertEqual(first.stdout.readline(), "in\n")
+        second = client("0")
+        time.sleep(1.5)
+        self.assertIsNone(second.poll(), "took a turn that was held")
+        first.kill()
+        self.assertEqual(second.communicate(timeout=10)[0], "in\n")
+
     def test_a_state_that_cannot_be_written_stops_no_run(self):
         """As in a sandbox whose home is read-only: the marks are skipped."""
         (self.t / "no-state").touch()

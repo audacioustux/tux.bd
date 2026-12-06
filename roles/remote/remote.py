@@ -26,6 +26,7 @@ verdict. It never runs here instead.
 """
 
 import contextlib
+import errno
 import fcntl
 import json
 import os
@@ -33,6 +34,7 @@ import re
 import secrets
 import shlex
 import signal
+import socket
 import struct
 import subprocess
 import sys
@@ -47,6 +49,7 @@ STATE = Path(os.environ.get("REMOTE_STATE", Path.home() / ".local/state/remote")
 WAKE_WAITING = int(os.environ.get("REMOTE_WAKE_WAITING", 2))  # runs waiting, with no room anywhere, before a sleeping machine is woken
 WAKE_PAUSE = 300  # seconds a woken machine has to answer before another is woken
 WAKE_AGAIN = 3600  # seconds before one that did not answer after three wakes in a row is woken again
+SENDS = int(os.environ.get("REMOTE_SENDS", 3))  # sends at once from this machine: each packs what changed, often a hundred MB
 REFUSED, LOST, CANCELLED = 2, 69, 130
 
 EXAMPLES = r"\.env\.(example|sample|template|dist)$"
@@ -368,6 +371,28 @@ def snapshot(o, work):
     return {"git": git, "env": env, "base": base, "start": start, "commit": commit, "tree": tree, "label": label}
 
 
+@contextlib.contextmanager
+def turn():
+    """One of SENDS turns among this user's clients on this machine, waited for.
+    A turn is a name in Linux's abstract socket space: it needs no file, so a
+    client in a sandbox with a read-only home takes part, and the kernel frees it
+    when its holder ends, however it ends. Where there is no such space, no limit."""
+    def take(held):
+        for i in range(max(1, SENDS)):
+            try:
+                held.bind(f"\0remote-send-{os.getuid()}-{i}")
+                return True
+            except OSError as e:
+                if e.errno != errno.EADDRINUSE:
+                    return True
+        return False
+
+    with socket.socket(socket.AF_UNIX) as held:
+        while not take(held):
+            time.sleep(0.5)
+        yield
+
+
 def send(machine, s, id, project):
     # A starting point that is there already saves sending its files again: this
     # one's own, else the newest few of the project's that can be made here. The
@@ -386,7 +411,12 @@ def send(machine, s, id, project):
     env = s["env"] | {"GIT_SSH_COMMAND": shlex.join(machine.ssh()), "GIT_SSH_VARIANT": "ssh"}
     refs = [f"{base}:refs/bases/{project}/{when}-{s['start']}", f"{s['commit']}:refs/runs/{id}"]
     push = [*s["git"], "push", "-q", "--no-verify", f"ssh://{machine.address}/repo", *refs]
-    machine.again("sending the files", lambda: subprocess.run(push, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL))
+
+    def attempt():
+        with turn():
+            return subprocess.run(push, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+
+    machine.again("sending the files", attempt)
     return base
 
 
