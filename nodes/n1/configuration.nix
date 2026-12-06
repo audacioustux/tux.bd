@@ -67,7 +67,7 @@ in {
   boot.kernelParams                = [ "zfs.zfs_arc_max=2147483648" "panic=10" "boot.panic_on_fail" ];
   boot.extraModprobeConfig         = "options zfs zfs_txg_timeout=30";  # batch writes
   networking.hostId                = "8424e348";
-  services.zfs.autoScrub           = { enable = true; interval = "weekly"; };
+  services.zfs.autoScrub           = { enable = true; interval = "monthly"; };  # one disk: it finds damage, the backups (3 monthly kept) repair it
   services.zfs.trim.enable         = true;
 
   # ── Snapshots (sanoid) ──────────────────────────────────────────────────────
