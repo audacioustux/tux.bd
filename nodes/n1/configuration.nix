@@ -157,13 +157,14 @@ in {
   # ── Heat ────────────────────────────────────────────────────────────────────
   # The i5-1035G1 is a 15 W part; HP's firmware let it draw 19 W, and 40 W in
   # bursts, so under the agents' load it sat at 95 °C and throttled thermally
-  # about two million times a day. At 12 W (25 W for a moment) and a preference
-  # for power, it held 67-73 °C under the same work (2026-12-07). Both power
-  # interfaces carry the limit: the lower of the two applies.
+  # about two million times a day. At 15 W, its rated power (25 W for a moment),
+  # and a preference for power, it held 72-75 °C under the same work, 23% faster
+  # than at 12 W (65 °C) (2026-12-07). Both power interfaces carry the limit: the
+  # lower of the two applies.
   systemd.tmpfiles.rules = [
-    "w /sys/class/powercap/intel-rapl:0/constraint_0_power_limit_uw - - - - 12000000"
+    "w /sys/class/powercap/intel-rapl:0/constraint_0_power_limit_uw - - - - 15000000"
     "w /sys/class/powercap/intel-rapl:0/constraint_1_power_limit_uw - - - - 25000000"
-    "w /sys/class/powercap/intel-rapl-mmio:0/constraint_0_power_limit_uw - - - - 12000000"
+    "w /sys/class/powercap/intel-rapl-mmio:0/constraint_0_power_limit_uw - - - - 15000000"
     "w /sys/class/powercap/intel-rapl-mmio:0/constraint_1_power_limit_uw - - - - 25000000"
     "w /sys/devices/system/cpu/cpu*/cpufreq/energy_performance_preference - - - - balance_power"
   ];
