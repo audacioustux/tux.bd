@@ -113,14 +113,16 @@ resource "tls_private_key" "devbox" {
 # with it the built devbox and the projects' caches, outlive each stop. The
 # unit stops itself when idle (idle.sh); `remote` starts it (place.sh).
 resource "aws_instance" "unit" {
-  for_each                             = var.units
-  ami                                  = data.aws_ami.nixos.id
-  instance_type                        = var.type
-  subnet_id                            = data.aws_subnet.unit[each.key].id
-  vpc_security_group_ids               = [aws_security_group.unit.id]
-  key_name                             = aws_key_pair.admin.key_name
-  associate_public_ip_address          = true # for its way out; nothing listens on it
-  instance_initiated_shutdown_behavior = "stop"
+  for_each                    = var.units
+  ami                         = data.aws_ami.nixos.id
+  instance_type               = var.type
+  subnet_id                   = data.aws_subnet.unit[each.key].id
+  vpc_security_group_ids      = [aws_security_group.unit.id]
+  key_name                    = aws_key_pair.admin.key_name
+  associate_public_ip_address = true # for its way out; nothing listens on it
+  # A poweroff from inside stops it: AWS's default, and what the units launch
+  # with (checked 2026-12-07). Not set here: the provider then sets it again
+  # after launch, which AWS refuses for spot instances (UnsupportedOperation).
 
   instance_market_options {
     market_type = "spot"

@@ -12,6 +12,7 @@
 # ~/.local/state/tux.bd/spot, AWS credentials come from `aws login`, and the
 # rest from ~/.config/tux.bd: nothing of it in the repository.
 set -eu
+umask 077 # the state holds secrets
 here=$(cd "$(dirname "$0")" && pwd)
 case ${1:-} in '' | -h | --help) sed -n '2,13s/^# \{0,1\}//p' "$0" && exit ;; esac
 # The tools, always from the units' nixpkgs (flake.lock): the laptop's own aws
@@ -82,7 +83,8 @@ place() {
   region=$(echo "$out" | jq -r .region.value)
   echo "$out" | jq -r '.pool_access.value | "TUNNEL_SERVICE_TOKEN_ID=\(.id)\nTUNNEL_SERVICE_TOKEN_SECRET=\(.secret)"' | put "$home/.ssh/pool-access.env" 600
   echo "$out" | jq -r '.wake_key.value | "AWS_ACCESS_KEY_ID=\(.id)\nAWS_SECRET_ACCESS_KEY=\(.secret)"' | put "$remote/wake.env" 600
-  for name in $(echo "$out" | jq -r '.units.value | keys[]'); do
+  names=$(echo "$out" | jq -er '.units.value | keys[]') || die "no units in the state: apply first"
+  for name in $names; do
     unit() { echo "$out" | jq -r --arg n "$name" ".units.value[\$n].$1"; }
     port=$((2200 + ${name#n}))
     put "$home/.config/systemd/user/remote-$name.service" 644 <<UNIT
