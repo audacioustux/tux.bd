@@ -32,6 +32,12 @@ in
     enable = true;
     daemon.settings.log-driver = "local"; # rotated, compressed
   };
+  # Docker sends bridged traffic through the host's firewall, and the guest's
+  # isolated networks give the host no route back to the devbox or the proxy:
+  # a strict reverse-path check drops what they send each other.
+  networking.firewall.checkReversePath = "loose";
+  # Nor does the host take addresses on the containers' links.
+  networking.dhcpcd.denyInterfaces = [ "veth*" "br-*" "docker*" ];
 
   nix.settings = {
     experimental-features = [ "nix-command" "flakes" ];
