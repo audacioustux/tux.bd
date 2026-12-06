@@ -713,6 +713,19 @@ class Remote(unittest.TestCase):
         self.assertEqual((r.returncode, r.stdout.strip()), (0, str(self.t / "far2")), r.stderr)
         self.assertIn("waking two: nothing else answers", r.stderr)
 
+    def test_a_state_that_cannot_be_written_stops_no_run(self):
+        """As in a sandbox whose home is read-only: the marks are skipped."""
+        (self.t / "no-state").touch()
+        self.env["REMOTE_STATE"] = str(self.t / "no-state/remote")
+        self.two_machines()
+        r = self.run_("true")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.asleep()
+        (self.t / "far.down").touch()
+        r = self.run_("sh", "-c", "echo $HOME")
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, str(self.t / "far2")), r.stderr)
+        self.assertIn("waking two: nothing else answers", r.stderr)
+
     def test_a_machine_gone_before_the_files_arrive_leaves_the_run_to_another(self):
         self.two_machines()
         (self.t / "far.drop").touch()

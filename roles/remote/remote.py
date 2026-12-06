@@ -257,8 +257,11 @@ def mark(m, what):
 
 
 def touch(m, what):
-    STATE.mkdir(parents=True, exist_ok=True)
-    (STATE / f"{what}-{m.name}").touch()
+    """Marks it; where the state cannot be written (a sandbox's read-only home),
+    the run goes on without the mark, deciding from what the others left."""
+    with contextlib.suppress(OSError):
+        STATE.mkdir(parents=True, exist_ok=True)
+        (STATE / f"{what}-{m.name}").touch()
 
 
 def asleep(m):
@@ -271,7 +274,8 @@ def asleep(m):
 def slept(m, yes):
     if not yes:
         touch(m, "answered")
-        (STATE / f"asleep-{m.name}").unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            (STATE / f"asleep-{m.name}").unlink(missing_ok=True)
     elif not asleep(m):
         touch(m, "asleep")
 
@@ -293,9 +297,12 @@ def wake(sleeping, why):
     waits an hour: a machine that cannot come up is not paid for again and again."""
     if not sleeping:
         return None
-    STATE.mkdir(parents=True, exist_ok=True)
-    with open(STATE / "wake.lock", "a") as lock:  # clients at once wake one machine, not one each
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with contextlib.ExitStack() as held:
+        # Clients at once wake one machine, not one each. Where the state cannot
+        # be written (a sandbox's read-only home), this client decides alone.
+        with contextlib.suppress(OSError):
+            STATE.mkdir(parents=True, exist_ok=True)
+            fcntl.flock(held.enter_context(open(STATE / "wake.lock", "a")), fcntl.LOCK_EX)
         t = time.time()
         coming = [m for m in sleeping if t - mark(m, "woken") < WAKE_PAUSE]
         if coming:
@@ -304,9 +311,14 @@ def wake(sleeping, why):
         if not ready:
             return None
         m = min(ready, key=lambda m: mark(m, "woken"))
-        (STATE / f"woken-{m.name}").write_text(str(failed(m) + 1))
+        with contextlib.suppress(OSError):
+            (STATE / f"woken-{m.name}").write_text(str(failed(m) + 1))
     try:
-        with open(STATE / "wake.log", "a") as log:
+        log = open(STATE / "wake.log", "a")
+    except OSError:  # unrecorded where the state cannot be written
+        log = open(os.devnull, "a")
+    try:
+        with log:
             subprocess.Popen([str(m.wake)], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
     except OSError as e:
         say(f"cannot wake {m.name}: {e}")
