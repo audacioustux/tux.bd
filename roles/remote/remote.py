@@ -210,8 +210,9 @@ def choose(workers, o):
     none, the one with the fewest waiting. One that does not answer is left out,
     unless none does: then the first, which is tried for a while as when there is
     only one. When runs queue with no room anywhere, or nothing answers, a sleeping
-    one is woken; with nothing else, the run goes to it."""
-    if len(workers) == 1:
+    one is woken; with nothing else, the run goes to it. So is one alone that can
+    be woken (a pool of one spot unit): it is asked first, as it may be asleep."""
+    if len(workers) == 1 and not workers[0].wake:
         workers[0].connect()
         return workers[0]
 

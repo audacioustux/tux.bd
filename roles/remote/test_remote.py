@@ -721,6 +721,14 @@ class Remote(unittest.TestCase):
         self.assertEqual((r.returncode, r.stdout.strip()), (0, str(self.t / "far2")), r.stderr)
         self.assertIn("waking two: nothing else answers", r.stderr)
 
+    def test_a_sleeping_machine_alone_in_its_pool_is_woken_and_used(self):
+        (self.t / "far2/.config/remote").mkdir(parents=True)
+        (self.t / "home/address").write_text("two someone@x 2\n")
+        self.asleep()
+        r = self.run_("sh", "-c", "echo $HOME")
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, str(self.t / "far2")), r.stderr)
+        self.assertIn("waking two: nothing else answers", r.stderr)
+
     def test_sends_take_turns_and_a_holder_that_dies_frees_its_turn(self):
         hold = ("import importlib.util as u, sys, time\n"
                 "s = u.spec_from_file_location('client', sys.argv[1]); c = u.module_from_spec(s); s.loader.exec_module(c)\n"
