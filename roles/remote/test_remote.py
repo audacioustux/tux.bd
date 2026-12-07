@@ -297,6 +297,14 @@ class Remote(unittest.TestCase):
         r = self.run_("-m", "30M", "bash", "-c", "x=$(head -c 60000000 /dev/zero | tr '\\0' x); sleep 5; echo ${#x}")
         self.assertIn("MORE than the 30 declared: say -m 1G", r.stderr)
 
+    def test_the_scratch_folder_is_the_workers_alone_whatever_made_it_otherwise(self):
+        # A run's TMPDIR is in it: a folder above it that anyone may write in, as
+        # one made again in a new /tmp was found, fails checks of who may write there.
+        (self.t / "scratch").chmod(0o777)
+        r = self.run_("sh", "-c", 'stat -c %a "$(dirname "$TMPDIR")"')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip(), "700")
+
     def test_a_full_scratch_disk_is_one_runs_problem(self):
         (self.t / "scratch").chmod(0o500)  # nothing can be written there
         r = self.run_("true")

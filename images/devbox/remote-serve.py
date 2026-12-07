@@ -804,6 +804,9 @@ def main():
     request = os.environ.get("SSH_ORIGINAL_COMMAND", "")
     for p in (QUEUE, ACTIVE, TREES, RUNS, SCRATCH):
         p.mkdir(parents=True, exist_ok=True)
+    # Runs' TMPDIRs are in it: no one else may do anything there, whatever made it
+    # in a new /tmp (one was found open to all, which a project's checks refuse).
+    SCRATCH.chmod(SCRATCH.stat().st_mode & 0o700)
     if not REPO.is_dir():
         with admission():
             if not REPO.is_dir():
