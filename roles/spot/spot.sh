@@ -84,21 +84,28 @@ place() {
   echo "$out" | jq -r '.pool_access.value | "TUNNEL_SERVICE_TOKEN_ID=\(.id)\nTUNNEL_SERVICE_TOKEN_SECRET=\(.secret)"' | put "$home/.ssh/pool-access.env" 600
   echo "$out" | jq -r '.wake_key.value | "AWS_ACCESS_KEY_ID=\(.id)\nAWS_SECRET_ACCESS_KEY=\(.secret)"' | put "$remote/wake.env" 600
   names=$(echo "$out" | jq -er '.units.value | keys[]') || die "no units in the state: apply first"
-  for name in $names; do
-    unit() { echo "$out" | jq -r --arg n "$name" ".units.value[\$n].$1"; }
-    port=$((2200 + ${name#n}))
-    put "$home/.config/systemd/user/remote-$name.service" 644 <<UNIT
-# The path \`remote\` takes to $name, a spot unit (tux.bd roles/spot): written by spot.sh place.
+  # The developer's service that keeps NAME's ssh on 127.0.0.1:PORT, through Cloudflare.
+  forward() {
+    put "$home/.config/systemd/user/remote-$1.service" 644 <<UNIT
+# The path \`remote\` takes to $1, on a spot unit (tux.bd roles/spot): written by spot.sh place.
 [Unit]
-Description=$name's ssh, through Cloudflare, on 127.0.0.1:$port
+Description=$1's ssh, through Cloudflare, on 127.0.0.1:$3
 [Service]
 EnvironmentFile=%h/.ssh/pool-access.env
-ExecStart=/run/current-system/sw/bin/cloudflared access tcp --hostname $(unit hostname) --url 127.0.0.1:$port
+ExecStart=/run/current-system/sw/bin/cloudflared access tcp --hostname $2 --url 127.0.0.1:$3
 Restart=always
 RestartSec=10
 [Install]
 WantedBy=default.target
 UNIT
+  }
+  for name in $names; do
+    unit() { echo "$out" | jq -r --arg n "$name" ".units.value[\$n].$1"; }
+    known() { { sudo -u "$user" grep -v "^$1 " "$remote/known_hosts" || true; echo "$1 $(unit host_key)"; } | put "$remote/known_hosts" 644; }
+    port=$((2200 + ${name#n}))
+    first=
+    sudo -u "$user" test -e "$home/.config/systemd/user/remote-$name.service" || first=1
+    forward "$name" "$(unit hostname)" "$port"
     put "$remote/wake/$name" 755 <<WAKE
 #!/bin/sh
 # Starts $name, a spot unit (tux.bd roles/spot), when runs wait and no worker
@@ -108,11 +115,27 @@ set -a
 . "\${0%/*}/../wake.env"
 exec aws ec2 start-instances --region $region --instance-ids $(unit instance) --output text
 WAKE
-    { sudo -u "$user" grep -v "^$name " "$remote/known_hosts" || true; echo "$name $(unit host_key)"; } | put "$remote/known_hosts" 644
-    sudo -u "$user" grep -q "^$name " "$remote/address" ||
+    known "$name"
+    # Into the workers every project uses, once: which serve them after that is
+    # the developer's to change, and a placement again keeps it.
+    if [ -n "$first" ] && ! sudo -u "$user" grep -q "^$name " "$remote/address"; then
       { sudo -u "$user" awk 1 "$remote/address"; echo "$name vscode@127.0.0.1 $port"; } | put "$remote/address" 644
+    fi
+    services=remote-$name.service
+    # Its lanes (lanes.json): each its own name and port, with the unit's host key
+    # and wake. In no list of workers here: a project that uses one names it in a
+    # folder of its own (../remote, REMOTE_HOME).
+    for lane in $(echo "$out" | jq -r --arg n "$name" '.units.value[$n].lanes // {} | keys[]'); do
+      at() { echo "$out" | jq -r --arg n "$name" --arg l "$lane" ".units.value[\$n].lanes[\$l].$1"; }
+      forward "$name-$lane" "$(at hostname)" "$(at port)"
+      sudo -u "$user" ln -sfn "$name" "$remote/wake/$name-$lane"
+      known "$name-$lane"
+      services="$services remote-$name-$lane.service"
+      echo "$name-$lane: on 127.0.0.1:$(at port) for $user, as: $name-$lane vscode@127.0.0.1 $(at port)"
+    done
     sudo systemctl --user --machine "$user@" daemon-reload
-    sudo systemctl --user --machine "$user@" enable --now "remote-$name.service"
+    # shellcheck disable=SC2086 # one word a service
+    sudo systemctl --user --machine "$user@" enable --now $services
     echo "$name: on 127.0.0.1:$port for $user, woken by $remote/wake/$name"
   done
   echo "remote --status (as $user) lists them: asleep until runs wait with no room elsewhere"

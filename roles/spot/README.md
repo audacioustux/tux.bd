@@ -16,6 +16,7 @@ worker has room. Free workers come first, so the units take only the overflow.
 | `flake.nix`, `unit.nix` | the unit's system: kernel `linuxPackages_latest`, Docker, `guest.service`, `idle.timer` |
 | `guest.sh` | at every start: build and start the devbox (`compose.yaml`, `guest.conf`), prove isolation (`../guest/check.sh`), then the tunnel |
 | `devbox.yaml` | what a unit's devbox has beyond `../guest`: Docker's syscall filter plus io_uring and a process's own performance counters (`unit.nix`), 1 GiB of locked memory for io_uring's buffers, and 1 GiB of /dev/shm. n4 keeps the defaults |
+| `lanes.json` | each unit's lanes: more containers beside its devbox, each a service in `devbox.yaml` with a name in Cloudflare and a port on the laptop. `bpf`, on n7: the devbox's store, home and slots, its own network namespace, and logins that hold BPF and NET_ADMIN (and nothing else), so its runs can load eBPF programs and make network devices there; its filter has no performance counters |
 | `idle.sh` | each minute: nothing running or waiting for 15 minutes, so hold, look again two minutes later, and power off (a stop) |
 | `spot.sh`, `Taskfile.yml` | everything above, from the laptop's admin account: `task spot:…`; `task spot:check` needs no credentials (CI runs it) |
 
@@ -46,9 +47,13 @@ nothing stops on its own account, so watch the email.
 4. `task spot:plan`, then `task spot:apply`, which shows the plan and asks. A
    new unit builds what `origin/main` has, so push first.
 5. `task spot:place` (sudo): for dev, each unit's forward on `127.0.0.1:22NN`,
-   its devbox host key, its line in `address`, its wake script, and the two
-   secrets these need (a service token for Access, a key that may only start
-   the units), which only dev can read. dev's `aws` comes from `../account`.
+   its devbox host key, its line in `address` (at its first placement only:
+   which workers every project uses is dev's to change after), its wake
+   script, and the two secrets these need (a service token for Access, a key
+   that may only start the units), which only dev can read. A lane gets a
+   forward on its port, the host key and the wake under `UNIT-LANE`, and no
+   line in `address`: a project that uses it lists it in a folder of its own
+   (`REMOTE_HOME`, ../remote). dev's `aws` comes from `../account`.
 
 A unit's first start takes 10 to 20 minutes: the new system, a reboot, then the
 devbox's images. Later starts take one or two.
@@ -63,6 +68,9 @@ devbox's images. Later starts take one or two.
   `~/.ssh/spot_admin`. On it: `journalctl -u guest -u idle`,
   `systemctl stop idle.timer` to keep it up while looking.
 - More units: a line in `units` (`main.tf`), then plan, apply, place.
+- A lane: an entry in `lanes.json` and its service in `devbox.yaml`, then plan,
+  apply, place, and the unit's `nixos-rebuild` and restart. Its runs reach the
+  unit's kernel: only for a unit one project has alone.
 
 ## How it holds together
 

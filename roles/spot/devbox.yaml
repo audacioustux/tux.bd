@@ -5,9 +5,39 @@
 # the same user: Docker's 8 MiB is used up by a few runs at once. 1 GiB, within
 # the memory a run declares all the same. And /dev/shm of 1 GiB, not Docker's
 # 64 MiB, which all runs share: a project's ledgers need 32 MiB each.
+x-room: &room
+  ulimits:
+    memlock: { soft: 1073741824, hard: 1073741824 }
+  shm_size: 1g
+
 services:
   devbox:
+    <<: *room
     security_opt: ["no-new-privileges:true", "seccomp=${GUEST_SECCOMP:?the filter, from unit.nix}"]
-    ulimits:
-      memlock: { soft: 1073741824, hard: 1073741824 }
-    shm_size: 1g
+
+  # The eBPF lane, on the units lanes.json gives it (guest.sh): the devbox again,
+  # on its own sshd and in its own network namespace, whose logins may load eBPF
+  # programs and make network devices there. It shares the devbox's store, home
+  # and slots. Its runs reach the unit's kernel, so what it holds is bounded: it
+  # starts as root only to become the developer, keeping BPF and NET_ADMIN and no
+  # other capability, and its filter has no performance counters (unit.nix).
+  bpf:
+    extends: { file: ../guest/compose.yaml, service: devbox }
+    <<: *room
+    profiles: [bpf]
+    hostname: ${GUEST_NODE:?}-bpf
+    user: "0:0"
+    cap_add: [BPF, NET_ADMIN, SETUID, SETGID, SETPCAP]
+    security_opt: ["no-new-privileges:true", "seccomp=${GUEST_LANE_SECCOMP:?the filter, from unit.nix}"]
+    depends_on: [devbox]
+    # The devbox puts its system in the shared store at each start: wait for it.
+    command:
+      - /busybox
+      - sh
+      - -c
+      - |
+        s=$$(/busybox cat /system/path)
+        until [ -x "$$s/entrypoint" ]; do /busybox sleep 1; done
+        exec "$$s/env/bin/setpriv" --reuid=1000 --regid=1000 --clear-groups \
+          --bounding-set=-all,+bpf,+net_admin --inh-caps=-all,+bpf,+net_admin \
+          --ambient-caps=-all,+bpf,+net_admin "$$s/entrypoint"

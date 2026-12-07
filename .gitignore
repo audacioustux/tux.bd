@@ -18,6 +18,7 @@
 *.pem
 *.key
 *.json
+!roles/spot/lanes.json
 
 # App databases
 *.db

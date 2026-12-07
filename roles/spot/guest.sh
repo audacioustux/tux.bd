@@ -5,6 +5,11 @@
 # and CHECK (../guest/check.sh).
 node=$(cat /var/lib/spot/node)
 export COMPOSE_PROJECT_NAME="$node" GUEST_NODE="$node"
+# This unit's lanes (lanes.json): containers beside the devbox, each the compose
+# profile and service of its name.
+mapfile -t lanes < <(jq -r --arg n "$node" '.[$n] // {} | keys[]' "${COMPOSE_FILE%/*}/lanes.json")
+COMPOSE_PROFILES=$(IFS=,; echo "${lanes[*]}")
+export COMPOSE_PROFILES
 volumes=/var/lib/docker/volumes
 home=$volumes/${node}_home/_data
 
@@ -28,6 +33,10 @@ unhold
 
 docker compose build                 # the first start builds; later ones find it built
 docker compose create --no-recreate  # the volumes, for what follows
+# A lane no longer listed goes: Docker would start it again with the machine.
+for lane in $(COMPOSE_PROFILES='*' docker compose config --profiles); do
+  [[ " ${lanes[*]} " == *" $lane "* ]] || COMPOSE_PROFILES='*' docker compose rm --stop --force "$lane"
+done
 
 # Placed once, as task NODE:token and task NODE:slots do on a guest.
 token=$volumes/${node}_token/_data
@@ -47,7 +56,7 @@ if [ ! -e "$slots" ]; then
   chown 1000:1000 "$slots"
 fi
 
-docker compose up --detach devbox proxy
+docker compose up --detach devbox proxy "${lanes[@]}"
 "$CHECK" || { sleep 30 && "$CHECK"; } # once more, for a passing hiccup on the way out
 docker compose up --detach cloudflared
 

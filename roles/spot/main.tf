@@ -79,6 +79,10 @@ output "units" {
     instance = u.id
     hostname = cloudflare_zero_trust_access_application.unit[name].domain
     host_key = trimspace(tls_private_key.devbox[name].public_key_openssh)
+    lanes = { for k, l in local.lanes : l.lane => {
+      hostname = cloudflare_zero_trust_access_application.lane[k].domain
+      port     = l.port
+    } if l.unit == name }
   } }
 }
 
