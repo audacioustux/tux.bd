@@ -1,5 +1,11 @@
 # What a unit's devbox has beyond ../guest's: the syscall filter of unit.nix,
-# Docker's default with io_uring and a process's own performance counters.
+# Docker's default with io_uring and a process's own performance counters; and
+# room for io_uring's registered buffers. The kernel counts those against the
+# locked-memory limit across all of a user's processes, and every run here is
+# the same user: Docker's 8 MiB is used up by a few runs at once. 1 GiB, within
+# the memory a run declares all the same.
 services:
   devbox:
     security_opt: ["no-new-privileges:true", "seccomp=${GUEST_SECCOMP:?the filter, from unit.nix}"]
+    ulimits:
+      memlock: { soft: 1073741824, hard: 1073741824 }

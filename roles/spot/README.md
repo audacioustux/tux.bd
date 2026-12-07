@@ -15,7 +15,7 @@ worker has room. Free workers come first, so the units take only the overflow.
 | `user-data.sh` | a unit's first start: its identity, then `nixos-rebuild` to `unit.nix` and a reboot |
 | `flake.nix`, `unit.nix` | the unit's system: kernel `linuxPackages_latest`, Docker, `guest.service`, `idle.timer` |
 | `guest.sh` | at every start: build and start the devbox (`compose.yaml`, `guest.conf`), prove isolation (`../guest/check.sh`), then the tunnel |
-| `devbox.yaml` | what a unit's devbox has beyond `../guest`: Docker's syscall filter plus io_uring and a process's own performance counters (`unit.nix`). n4 keeps the full filter |
+| `devbox.yaml` | what a unit's devbox has beyond `../guest`: Docker's syscall filter plus io_uring and a process's own performance counters (`unit.nix`), and 1 GiB of locked memory for io_uring's buffers. n4 keeps the defaults |
 | `idle.sh` | each minute: nothing running or waiting for 15 minutes, so hold, look again two minutes later, and power off (a stop) |
 | `spot.sh`, `Taskfile.yml` | everything above, from the laptop's admin account: `task spot:…`; `task spot:check` needs no credentials (CI runs it) |
 
