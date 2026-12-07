@@ -1,0 +1,5 @@
+# What a unit's devbox has beyond ../guest's: the syscall filter of unit.nix,
+# Docker's default with io_uring and a process's own performance counters.
+services:
+  devbox:
+    security_opt: ["no-new-privileges:true", "seccomp=${GUEST_SECCOMP:?the filter, from unit.nix}"]

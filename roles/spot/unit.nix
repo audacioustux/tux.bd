@@ -1,7 +1,7 @@
 # A spot unit (README.md): NixOS on EC2 with the newest kernel, Docker, and the
 # devbox of ../guest, as on every worker. Who it is (its name, its tunnel's
 # token, its devbox's host key) came once, from user data, to /var/lib/spot.
-{ lib, pkgs, modulesPath, repo, ... }:
+{ config, lib, pkgs, modulesPath, repo, ... }:
 
 let
   script = name: inputs: lib.getExe (pkgs.writeShellApplication {
@@ -10,6 +10,15 @@ let
     text = builtins.readFile ./${name}.sh;
   });
   guest = script "guest" [ pkgs.docker pkgs.coreutils pkgs.gnugrep pkgs.gawk ];
+  # The syscalls Docker's own default filter allows (from the source of the Docker
+  # that runs here), and io_uring and a process's own performance counters: a
+  # project's runtime is built on the one and measures itself with the other.
+  # Docker leaves them out because io_uring has often been a way into the kernel;
+  # here the kernel is the newest, and what runs is the owner's own work.
+  seccomp = pkgs.runCommand "devbox-seccomp.json" { nativeBuildInputs = [ pkgs.jq ]; } ''
+    jq '.syscalls += [{ names: ["io_uring_setup", "io_uring_enter", "io_uring_register", "perf_event_open"], action: "SCMP_ACT_ALLOW" }]' \
+      ${config.virtualisation.docker.package.moby-src}/vendor/github.com/moby/profiles/seccomp/default.json > $out
+  '';
 in
 {
   imports = [ "${modulesPath}/virtualisation/amazon-image.nix" ];
@@ -59,6 +68,7 @@ in
     restartIfChanged = false;
     environment = {
       COMPOSE_FILE = "${repo}/roles/spot/compose.yaml";
+      GUEST_SECCOMP = "${seccomp}";
       CHECK = "${repo}/roles/guest/check.sh";
     };
     serviceConfig = {
