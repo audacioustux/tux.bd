@@ -57,6 +57,13 @@ if [ ! -e "$slots" ]; then
 fi
 
 docker compose up --detach devbox proxy "${lanes[@]}"
+# The lanes' addresses, for the check: the isolated networks have no host gateway, so a
+# subnet's first address goes to whichever container connects first, a lane's too when
+# Docker starts them all again with the machine (n7, 2026-12-08 after a spot reclaim).
+GUEST_TAKEN=$(for lane in "${lanes[@]}"; do
+  docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "$(docker compose ps -q "$lane")"
+done)
+export GUEST_TAKEN
 "$CHECK" || { sleep 30 && "$CHECK"; } # once more, for a passing hiccup on the way out
 docker compose up --detach cloudflared
 

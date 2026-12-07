@@ -45,7 +45,8 @@ ok "no IPv6" "$(run "grep -vc ' lo$' /proc/net/if_inet6")" 0
 # that sees the host even when none of its ports is open.
 own=$(run "awk '/32 host/ {print f} {f = \$2}' /proc/net/fib_trie | sort -u | grep -v '^127'" | tr '\n' ' ')
 ok "control: the devbox has two addresses" "$(echo "$own" | wc -w | tr -d ' ')" 2
-taken="$own $(run 'getent hosts proxy cloudflared' | cut -d' ' -f1 | tr '\n' ' ')"
+# GUEST_TAKEN: other containers' addresses, from the host (a spot unit's lanes, guest.sh).
+taken="$own ${GUEST_TAKEN:-} $(run 'getent hosts proxy cloudflared' | cut -d' ' -f1 | tr '\n' ' ')"
 for a in $own; do
   gw=${a%.*}.1
   case " $taken " in *" $gw "*) echo "      ($gw is a container, so the host cannot have it)"; continue ;; esac
