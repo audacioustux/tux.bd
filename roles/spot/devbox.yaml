@@ -3,9 +3,11 @@
 # room for io_uring's registered buffers. The kernel counts those against the
 # locked-memory limit across all of a user's processes, and every run here is
 # the same user: Docker's 8 MiB is used up by a few runs at once. 1 GiB, within
-# the memory a run declares all the same.
+# the memory a run declares all the same. And /dev/shm of 1 GiB, not Docker's
+# 64 MiB, which all runs share: a project's ledgers need 32 MiB each.
 services:
   devbox:
     security_opt: ["no-new-privileges:true", "seccomp=${GUEST_SECCOMP:?the filter, from unit.nix}"]
     ulimits:
       memlock: { soft: 1073741824, hard: 1073741824 }
+    shm_size: 1g
