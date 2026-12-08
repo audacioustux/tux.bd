@@ -20,11 +20,13 @@ provider "aws" {
 provider "cloudflare" {} # CLOUDFLARE_API_TOKEN, from spot.sh
 
 variable "units" {
-  description = "The units, by name: the zone each lives in (two, so one short of capacity leaves the other) and its tunnel (ssh-<n>, ../../docs/fabric.md)"
-  type        = map(object({ zone = string, tunnel = string }))
+  description = "The units, by name: the zone each lives in (two, so one short of capacity leaves the other), its tunnel (ssh-<n>, ../../docs/fabric.md) and, where it needs more than var.disk, its disk"
+  type        = map(object({ zone = string, tunnel = string, disk = optional(number) }))
   default = {
-    n7 = { zone = "ap-south-1b", tunnel = "ssh-8" }
-    n8 = { zone = "ap-south-1c", tunnel = "ssh-9" }
+    # Room for its project's Rust builds beside the gates that need 18 GiB free (2026-12-08).
+    n7 = { zone = "ap-south-1b", tunnel = "ssh-8", disk = 120 }
+    # Room for several projects' trees and shells at once (it filled at 64, 2026-12-08).
+    n8 = { zone = "ap-south-1c", tunnel = "ssh-9", disk = 100 }
   }
 }
 

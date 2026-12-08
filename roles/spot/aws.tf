@@ -140,7 +140,7 @@ resource "aws_instance" "unit" {
 
   root_block_device {
     volume_type = "gp3"
-    volume_size = var.disk
+    volume_size = coalesce(each.value.disk, var.disk) # grown in place; the file system follows at the next start
     encrypted   = true
   }
 
