@@ -10,11 +10,22 @@ node=$(cat /var/lib/spot/node)
 slots=/var/lib/docker/volumes/${node}_home/_data/.config/remote/slots
 held=/var/lib/spot/held # what slots said before a hold; guest.sh puts it back
 
+answered=/run/spot/answered # when the devbox last answered
 # Runs running or waiting. A devbox that does not answer runs nothing, so a
-# broken unit stops too.
+# broken unit stops too. One that answers late is busy, not broken: a machine
+# its builds saturate can take longer than the timeout, and n7 was stopped
+# under them (2026-12-08). Late counts as busy while it answered within the hour.
 runs() {
-  timeout 30 docker exec --env HOME=/home/vscode --env SSH_ORIGINAL_COMMAND=room "$node-devbox-1" remote-serve |
-    jq --exit-status '.running + .waiting' 2>/dev/null || echo 0
+  local out rc=0
+  out=$(timeout 30 docker exec --env HOME=/home/vscode --env SSH_ORIGINAL_COMMAND=room "$node-devbox-1" remote-serve) || rc=$?
+  if [ "$rc" = 0 ]; then
+    touch "$answered"
+    jq --exit-status '.running + .waiting' <<<"$out" 2>/dev/null || echo 0
+  elif [ "$rc" = 124 ] && [ -e "$answered" ] && [ $(($(date +%s) - $(stat --format %Y "$answered"))) -lt 3600 ]; then
+    echo late
+  else
+    echo 0
+  fi
 }
 
 # Still building its devbox (the first start): busy.
