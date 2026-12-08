@@ -258,6 +258,7 @@ in {
     git curl wget btop iotop
     sanoid rclone age openssl
     docker-compose neovim cloudflared gh zellij
+    go-task # `task`: the repository's entry points (Taskfile.yml)
   ];
 
   # ── Config repo auto-sync ───────────────────────────────────────────────────
