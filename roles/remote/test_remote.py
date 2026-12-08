@@ -661,20 +661,28 @@ class Remote(unittest.TestCase):
         self.two_machines()
         self.asleep()
         self.env["REMOTE_WAKE_WAITING"] = "1"
-        a = self.start("sh", "-c", "sleep 3; echo a")
+        # The runs that hold the machine end when the test says, not after a time
+        # a loaded machine may take just to start the next client.
+        hold = f"until [ -e {self.t}/go ]; do sleep 0.1; done"
+        a = self.start("sh", "-c", f"{hold}; echo a")
         self.until(self.is_running(1))
         b = self.start("echo", "b")
         self.until(lambda: "waiting: 1" in self.run_("--status").stdout)
         self.assertTrue((self.t / "far2.down").exists(), "woken for no queue")
-        c = self.run_("echo", "c")
-        self.assertIn("waking two", c.stderr)
-        self.assertEqual((c.returncode, c.stdout), (0, "c\n"), c.stderr)
-        self.assertFalse((self.t / "far2.down").exists())
+        # A run that queues wakes the sleeping one; it waits where it was sent.
+        c = self.start("echo", "c")
+        self.until(lambda: not (self.t / "far2.down").exists())
+        (self.t / "go").touch()
+        out, err = c.communicate(timeout=60)
+        self.assertIn("waking two", err)
+        self.assertEqual((c.returncode, out), (0, "c\n"), err)
         self.assertEqual([p.communicate(timeout=30)[0] for p in (a, b)], ["a\n", "b\n"])
-        d = self.start("sh", "-c", "sleep 3")
+        (self.t / "go").unlink()
+        d = self.start("sh", "-c", hold)
         self.until(self.is_running(1))
         e = self.run_("sh", "-c", "echo $HOME")
         self.assertEqual(e.stdout.strip(), str(self.t / "far2"), e.stderr)
+        (self.t / "go").touch()
         d.communicate(timeout=30)
 
     def test_the_one_woken_longest_ago_wakes_and_one_that_never_comes_up_waits(self):
