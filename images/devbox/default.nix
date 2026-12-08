@@ -126,6 +126,12 @@ runCommand "devbox-image" { } ''
   sandbox = false
   filter-syscalls = false
   max-jobs = 4
+  # The store collects itself when the disk runs low, from 5 GiB free back to 15:
+  # a worker's store grows with every project's shells and is never collected
+  # otherwise (n8's reached 29 GB and filled its disk, 2026-12-08). Profiles are
+  # roots, so the tools in them stay; a project's shell is fetched again if needed.
+  min-free = 5368709120
+  max-free = 16106127360
   E
   sed -i 's/^ *//' $out/etc/nix/nix.conf
   # Login shells reset PATH; put it back for every zsh, and load direnv.
