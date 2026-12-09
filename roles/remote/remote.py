@@ -14,6 +14,9 @@ and exit code come back; files it makes do not.
   --status        what runs and waits on each machine
   -h, --help
 
+Inside a relay job (RELAY_JOB), its calls run one at a time: the next waits for
+the one before it to end.
+
 New files that are not ignored need one of the last two choices: a forgotten test
 must not pass by being left out, nor a draft travel by accident. Tracked .env
 files, keys and dumps are never sent.
@@ -496,6 +499,29 @@ class Caller:
             self.p.kill()
 
 
+def job_turn():
+    """A relay job's calls, one at a time: relay puts RELAY_JOB in every process of a
+    job, and one that sent three 8 GiB calls at once held a whole machine for two
+    hours (2026-12-09). Like turn(), an abstract socket name, held until this client
+    ends however it ends. Outside relay, no limit. Returns what must stay open."""
+    job = os.environ.get("RELAY_JOB")
+    if not job:
+        return None
+    name = f"\0remote-job-{os.getuid()}-{os.environ.get('RELAY_PROJECT', '')}-{job}".encode()[:107]
+    held, said = socket.socket(socket.AF_UNIX), False
+    while True:
+        try:
+            held.bind(name)
+            return held
+        except OSError as e:
+            if e.errno != errno.EADDRINUSE:
+                return held
+        if not said:
+            say(f"another call of relay job {job} is running; this one waits for it")
+            said = True
+        time.sleep(1)
+
+
 def main(argv):
     o, command = options(argv)
     with tempfile.TemporaryDirectory(prefix="remote.") as folder:
@@ -536,6 +562,7 @@ def main(argv):
                 raise Stop(REFUSED, f"{prologue} is missing: it says how this project runs there")
             s = snapshot(o, work)
             script = prologue.read_bytes() + b"\n" + shlex.join(command).encode() + b"\n"
+            held = job_turn()  # noqa: F841 (kept until this client ends)
             asked, sent = time.monotonic(), 0
             while True:
                 machine = choose(workers, o)

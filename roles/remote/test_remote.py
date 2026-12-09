@@ -52,7 +52,8 @@ class Remote(unittest.TestCase):
         (self.t / "home/address").write_text("someone@x 22\n")
         (self.t / "home/demo.sh").write_text("echo prologue >&2\n")
         self.memory(20 << 30, 0)
-        self.env = os.environ | {
+        # Not inside a relay job, whatever runs the tests: its calls would take turns.
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith("RELAY_")} | {
             "PATH": f"{self.t}/bin:{os.environ['PATH']}", "RT": str(self.t), "SERVE": str(SERVE), "REMOTE_HOME": str(self.t / "home"),
             "REMOTE_SCRATCH": str(self.t / "scratch"), "REMOTE_CGROUP": str(self.t / "cgroup"), "REMOTE_HOOKS": str(HOOKS),
             "REMOTE_TEMPS": f"{self.t}/tmp:{self.t}/shm",
@@ -429,6 +430,20 @@ class Remote(unittest.TestCase):
         self.assertIn("mine", ra)
         self.assertNotIn("mine", rb)
         self.assertEqual([h["beside"] for h in self.history()], [1, 1])
+
+    def test_a_relay_jobs_calls_take_turns_and_other_jobs_do_not_wait(self):
+        self.slots(3)
+        a = self.start("sh", "-c", f"until [ -e {self.t}/go ]; do sleep 0.1; done; echo first", RELAY_PROJECT="p", RELAY_JOB="j1")
+        self.until(self.is_running(1))
+        b = self.start("sh", "-c", "echo second", RELAY_PROJECT="p", RELAY_JOB="j1")
+        c = self.start("sh", "-c", "echo other", RELAY_PROJECT="p", RELAY_JOB="j2")
+        self.assertEqual(c.communicate(timeout=20)[0], "other\n")
+        self.assertIsNone(b.poll())
+        (self.t / "go").touch()
+        self.assertEqual(a.communicate(timeout=20)[0], "first\n")
+        out, err = b.communicate(timeout=20)
+        self.assertEqual(out, "second\n")
+        self.assertIn("this one waits for it", err)
 
     def test_one_ending_leaves_the_other_alone(self):
         self.slots(2)
