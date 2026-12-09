@@ -790,6 +790,46 @@ class Remote(unittest.TestCase):
         self.assertEqual((r.returncode, r.stdout.strip()), (0, str(self.t / "far2")), r.stderr)
         self.assertIn("sending it again", r.stderr)
 
+    def lose_far(self):
+        """The first machine goes for good, as a spot unit AWS stops."""
+        (self.t / "far.down").touch()
+        for pid in self.marked():
+            os.kill(pid, signal.SIGKILL)
+        for pid in self.sleeping(907):
+            os.kill(int(pid), signal.SIGKILL)
+
+    def test_a_spot_unit_taken_back_sends_what_waits_there_to_another(self):
+        self.two_machines()
+        (self.t / "far2.down").touch()  # so both go to the first
+        a = self.start("sleep", "907", REMOTE_RETRY="3")
+        self.until(lambda: self.sleeping(907))
+        b = self.start("sh", "-c", "echo $HOME", REMOTE_RETRY="3")
+        self.until(lambda: "waiting: 1" in self.run_("--status").stdout)
+        self.slots(0)  # as reclaim.sh does on the unit
+        (self.t / "far/.local/state/remote/reclaim").write_text("{}\n")
+        time.sleep(1)
+        self.lose_far()
+        (self.t / "far2.down").unlink()
+        out, err = b.communicate(timeout=60)
+        self.assertEqual((b.returncode, out.strip()), (0, str(self.t / "far2")), err)
+        self.assertIn("AWS is taking this machine back", err)
+        self.assertIn("AWS took the machine back before it started; sending it again", err)
+        self.assertEqual(a.wait(30), 69, "it ran: it is not sent again unasked")
+        self.assertIn("AWS took the machine back (a spot stop); the command did not finish", a.stderr.read())
+
+    def test_again_runs_a_command_cut_by_a_lost_machine_once_more_elsewhere(self):
+        self.two_machines()
+        (self.t / "far2.down").touch()
+        far = self.t / "far"
+        p = self.start("--again", "sh", "-c", f'echo $HOME; [ "$HOME" != {far} ] || exec sleep 907; echo end', REMOTE_RETRY="3")
+        self.until(lambda: self.sleeping(907))
+        time.sleep(1)  # its first line has come back
+        (self.t / "far2.down").unlink()
+        self.lose_far()
+        out, err = p.communicate(timeout=60)
+        self.assertEqual((p.returncode, out), (0, f"{far}\n{far}2\nend\n"), err)
+        self.assertIn("--again: running it once more", err)
+
     def test_with_room_the_machine_that_is_always_there_goes_first(self):
         self.two_machines("two someone@x 2", "one someone@x 22")
         wake = self.t / "home/wake/two"

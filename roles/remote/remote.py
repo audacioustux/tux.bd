@@ -8,6 +8,8 @@ and exit code come back; files it makes do not.
   -m SIZE         memory it needs, such as 6G or 800M (default 4G)
   -x              alone on the machine
   --wait SECONDS  give up after waiting this long for a place (default 600)
+  --again         if the machine is lost while it runs, run it once more on
+                  another: only for a command that is safe to run twice
   --commit        exactly HEAD: refuse if a tracked file is changed
   --untracked     send new files too, those git does not ignore
   --tracked-only  leave new files out
@@ -25,7 +27,8 @@ Exit codes: the command's own, and 2 refused, 69 the machine was not reached or
 was lost, 75 still busy after --wait or the project could not be set up there,
 76 something was killed for memory while commands ran side by side, 124 past -t,
 130 cancelled, 137 killed for memory. On 2, 69, 75 and 76 the command gave no
-verdict. It never runs here instead.
+verdict. It never runs here instead. One that waited on a spot unit AWS takes
+back goes to another machine by itself: it had not started.
 """
 
 import contextlib
@@ -69,7 +72,7 @@ def say(text):
 
 
 def options(argv):
-    o = {"seconds": 3600, "mib": 4096, "exclusive": 0, "wait": 600, "new": None, "commit": False, "status": False}
+    o = {"seconds": 3600, "mib": 4096, "exclusive": 0, "wait": 600, "new": None, "commit": False, "status": False, "again": False}
     args = list(argv)
 
     def value(name):
@@ -99,6 +102,8 @@ def options(argv):
             o["exclusive"] = 1
         elif a == "--commit":
             o["commit"] = True
+        elif a == "--again":
+            o["again"] = True
         elif a in ("--untracked", "--tracked-only"):
             o["new"] = a
         elif a == "--status":
@@ -433,6 +438,7 @@ class Caller:
         self.p = None
         self.stopping = False
         self.began = False  # its command started: it is not to be sent again
+        self.reclaimed = False  # its spot unit is being taken back (remote-serve's TAKEN_BACK)
 
     def listen(self):
         heard = time.monotonic()
@@ -467,6 +473,7 @@ class Caller:
                         f.flush()
                     elif kind == b"m":  # sent from its start again after a reconnection
                         self.began = self.began or b"remote: started" in data
+                        self.reclaimed = self.reclaimed or b"AWS is taking this machine back" in data
                         fresh = data[max(0, self.seen[b"m"] - notes) :]
                         notes += len(data)
                         self.seen[b"m"] = max(self.seen[b"m"], notes)
@@ -485,6 +492,8 @@ class Caller:
                 break
             time.sleep(1)
             self.machine.connect()
+        if self.reclaimed:
+            raise Stop(LOST, "AWS took the machine back (a spot stop); the command did not finish" if self.began else "AWS took the machine back (a spot stop) before the command started")
         raise Stop(LOST, "lost the machine; the command may not have finished")
 
     def read(self, size):
@@ -563,9 +572,10 @@ def main(argv):
             s = snapshot(o, work)
             script = prologue.read_bytes() + b"\n" + shlex.join(command).encode() + b"\n"
             held = job_turn()  # noqa: F841 (kept until this client ends)
-            asked, sent = time.monotonic(), 0
+            asked, sent, again, gone = time.monotonic(), 0, False, []
             while True:
-                machine = choose(workers, o)
+                unseen = False
+                machine = choose([m for m in workers if m not in gone] or workers, o)
                 id = secrets.token_hex(8)
                 wait = o["wait"] - int(time.monotonic() - asked)
                 caller = None
@@ -581,13 +591,30 @@ def main(argv):
                 else:
                     request = f"run {id} {project} {s['commit']} {base} {o['seconds']} {o['mib']} {o['exclusive']} {max(wait, 1)} {len(script)} {s['label']}"
                     caller = Caller(machine, id, request, script)
-                    result = caller.listen()
+                    try:
+                        result = caller.listen()
+                    except Stop as e:
+                        # Out of sight for good. On a spot unit taken back, what had not
+                        # started never would (it was held). Otherwise it may have started
+                        # unseen: only --again sends it, as one that ran.
+                        if e.code != LOST or not (caller.reclaimed or o["again"]):
+                            raise
+                        result = {"code": LOST, "kind": "lost", "message": e.message}
+                        unseen = not caller.reclaimed
                 # A machine that restarts (an update) loses what waits there. None of it
-                # ran, so it goes again, with what is left of its wait.
+                # ran, so it goes again, with what is left of its wait. One that ran goes
+                # again once with --again, with a new wait, to another machine if any.
                 sent += 1
-                if result["code"] != LOST or (caller and caller.began) or wait <= 1 or sent > 3:
+                began = caller is not None and (caller.began or unseen)
+                if result["code"] != LOST or sent > 3 or (began and (again or not o["again"])) or (not began and wait <= 1):
                     break
-                say("the machine lost it before it started; sending it again")
+                if began:
+                    again, asked = True, time.monotonic()
+                    say(f"{result['message'] or 'the machine was lost'}; --again: running it once more")
+                else:
+                    say(("AWS took the machine back" if caller and caller.reclaimed else "the machine lost it") + " before it started; sending it again")
+                if began or (caller and caller.reclaimed):
+                    gone.append(machine)
                 machine.close()
             if result["kind"] != "exit":
                 say(result["message"] or result["kind"])

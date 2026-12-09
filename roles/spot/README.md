@@ -18,6 +18,7 @@ worker has room. Free workers come first, so the units take only the overflow.
 | `devbox.yaml` | what a unit's devbox has beyond `../guest`: Docker's syscall filter plus io_uring and a process's own performance counters (`unit.nix`), 1 GiB of locked memory for io_uring's buffers, and 1 GiB of /dev/shm. n4 keeps the defaults |
 | `lanes.json` | each unit's lanes: more containers beside its devbox, each a service in `devbox.yaml` with a name in Cloudflare and a port on the laptop. `bpf`, on n7: the devbox's store, home and slots, its own network namespace, and logins that hold BPF and NET_ADMIN (and nothing else), so its runs can load eBPF programs and make network devices there; its filter has no performance counters |
 | `idle.sh` | each minute: nothing running or waiting for 15 minutes, so hold, look again two minutes later, and power off (a stop) |
+| `reclaim.sh` | AWS's two-minute warning of a spot stop: hold the unit (slots 0) and tell the devbox, so what waits there goes to another worker and a run cut says why (`remote --again` runs one once more) |
 | `spot.sh`, `Taskfile.yml` | everything above, from the laptop's admin account: `task spot:…`; `task spot:check` needs no credentials (CI runs it) |
 
 ## What it costs (Mumbai, December 2026)
@@ -65,7 +66,7 @@ devbox's images. Later starts take one or two.
 - `task spot:start -- n7`, `task spot:stop -- n7`: by hand. A stop cuts off what
   runs; the unit stops itself when idle anyway.
 - `task spot:ssh -- n7`: root on the unit's host, through the endpoint, with
-  `~/.ssh/spot_admin`. On it: `journalctl -u guest -u idle`,
+  `~/.ssh/spot_admin`. On it: `journalctl -u guest -u idle -u reclaim`,
   `systemctl stop idle.timer` to keep it up while looking.
 - More units: a line in `units` (`main.tf`), then plan, apply, place.
 - A lane: an entry in `lanes.json` and its service in `devbox.yaml`, then plan,

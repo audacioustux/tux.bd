@@ -5,6 +5,9 @@
 idle=$((${IDLE:-15} * 60))
 busy=/run/spot/busy # in /run, so a start counts as busy
 mkdir -p /run/spot
+# AWS takes it back (reclaim.sh) and stops it itself: holding it is reclaim.sh's,
+# and a run that came would have it served again.
+[ ! -e /run/spot/reclaim ] || exit 0
 [ -e "$busy" ] || touch "$busy"
 node=$(cat /var/lib/spot/node)
 slots=/var/lib/docker/volumes/${node}_home/_data/.config/remote/slots
@@ -50,6 +53,7 @@ if [ -d "${slots%/*}" ]; then
   fi
   echo 0 > "$slots" || true
   sleep 120
+  [ ! -e /run/spot/reclaim ] || exit 0 # taken back meanwhile: it stays held
   if [ "$(runs)" != 0 ]; then
     cat "$held" > "$slots"
     rm -f "$held"

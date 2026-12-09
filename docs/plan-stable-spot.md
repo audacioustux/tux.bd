@@ -35,6 +35,11 @@ possible until a unit stops being one particular machine.
 Gate: in a week of use, runs cut by reclaims are retried or never started; none is
 mistaken for a fault.
 
+Built (2026-12-09): `roles/spot/reclaim.sh` (reclaim.service), the warning in
+`remote-serve`, and in `remote` the resend of what waited and `--again`. Rebalance
+recommendations are not acted on yet: a hold on one that no stop follows would idle a
+unit for nothing. Live at each unit's next rebuild.
+
 ## Step 2. Make a unit any machine (the fix)
 
 - **An image with the devbox built in.** The unit's system and its devbox images are

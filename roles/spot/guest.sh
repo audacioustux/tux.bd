@@ -18,6 +18,7 @@ held=/var/lib/spot/held
 # idle.sh held it to stop: serve as before. First, so a start that fails below
 # cannot leave it held.
 unhold() {
+  rm -f "$home/.local/state/remote/reclaim" # reclaim.sh's, from the stop before
   [ -s "$held" ] && [ -d "${slots%/*}" ] || return 0
   cp "$held" "$slots"
   chown 1000:1000 "$slots"

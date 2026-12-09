@@ -95,6 +95,17 @@ in
       TimeoutStartSec = "10min";
     };
   };
+  systemd.services.reclaim = {
+    description = "Hold this machine when AWS warns it takes it back";
+    wantedBy = [ "multi-user.target" ];
+    after = [ "network-online.target" ];
+    wants = [ "network-online.target" ];
+    serviceConfig = {
+      ExecStart = script "reclaim" [ pkgs.curl pkgs.coreutils ];
+      Restart = "on-failure";
+      RestartSec = 5;
+    };
+  };
   systemd.timers.idle = {
     wantedBy = [ "timers.target" ];
     timerConfig = { OnBootSec = "1min"; OnUnitActiveSec = "1min"; };

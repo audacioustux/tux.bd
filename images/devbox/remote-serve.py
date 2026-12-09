@@ -41,6 +41,10 @@ QUEUE = STATE / "queue"  # a locked file per waiting run, named by arrival
 ACTIVE = STATE / "active"  # a locked file per busy slot
 HISTORY = STATE / "history.jsonl"
 SLOTS = HOME / ".config/remote/slots"
+# A spot unit's host writes this on AWS's two-minute warning, and holds the unit
+# (../../roles/spot/reclaim.sh); each run's caller is told, so a cut says why.
+RECLAIM = STATE / "reclaim"
+TAKEN_BACK = "remote: AWS is taking this machine back (a spot stop): it stops within two minutes"
 TREES = HOME / "remote"
 RUNS = STATE / "runs"  # what each run is, printed and returned: on disk, apart from
 SCRATCH = Path(os.environ.get("REMOTE_SCRATCH", "/tmp/remote"))  # its own files, in RAM, which it may fill
@@ -426,6 +430,7 @@ class Supervisor:
         self.slot = self.slot_lock = self.ticket = None
         self.overlapped = set()
         self.slept = False
+        self.warned = False
         self.peak = 0
         self.cpu = 0.0
         self.mono, self.wall = time.monotonic(), time.time()
@@ -442,6 +447,9 @@ class Supervisor:
             with contextlib.suppress(OSError):
                 os.utime(self.run.lease)  # the caller could not have been heard
         self.mono, self.wall = mono, wall
+        if not self.warned and RECLAIM.exists():
+            self.warned = True
+            self.note(TAKEN_BACK)
         if self.run.cancel.exists():
             raise Ended(CANCELLED, "cancelled")
         if self.run.caller_gone():
