@@ -31,6 +31,12 @@ let
     done
     ln -s ${lib.fileContents "${pkgs.stdenv.cc}/nix-support/dynamic-linker"} $out/lib/ld.so
   '';
+  # Fonts for headless browsers: with none, fontconfig finds nothing and Chromium
+  # aborts on any page with a <select> (2026-12-09). DejaVu, and Noto (its Sans
+  # covers the taka sign and Bengali), prebuilt; FONTCONFIG_FILE points every
+  # session at them.
+  fonts = pkgs.makeFontsConf { fontDirectories = with pkgs; [ dejavu_fonts noto-fonts ]; };
+
   loader = { aarch64-linux = "/lib/ld-linux-aarch64.so.1"; x86_64-linux = "/lib64/ld-linux-x86-64.so.2"; }
     .${pkgs.stdenv.hostPlatform.system};
 
@@ -42,6 +48,7 @@ let
     https_proxy = "http://proxy:3128";
     NO_PROXY = "localhost,127.0.0.1";
     LANG = "C.UTF-8";
+    FONTCONFIG_FILE = "${fonts}";
     SSL_CERT_FILE = "/etc/ssl/certs/ca-bundle.crt";
     NIX_SSL_CERT_FILE = "/etc/ssl/certs/ca-bundle.crt";
     PATH = "/home/vscode/.local/bin:/home/vscode/.nix-profile/bin:/bin";
