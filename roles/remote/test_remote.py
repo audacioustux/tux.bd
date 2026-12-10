@@ -873,6 +873,21 @@ class Remote(unittest.TestCase):
         self.assertEqual((a.returncode, out.strip()), (0, str(self.t / "far")), err)
         self.assertNotIn("moving", err)
 
+    def test_a_run_that_waits_wakes_a_sleeping_machine_and_moves_there(self):
+        self.two_machines()
+        self.asleep()
+        hold = f"until [ -e {self.t}/go ]; do sleep 0.1; done"
+        a = self.start("sh", "-c", f"{hold}; echo $HOME")
+        self.until(self.is_running(1))
+        # Only one waits, so sending it woke nothing; waiting on, it wakes two and goes there.
+        b = self.start("sh", "-c", "echo $HOME", REMOTE_MOVE_EVERY="1")
+        out, err = b.communicate(timeout=60)
+        self.assertEqual((b.returncode, out.strip()), (0, str(self.t / "far2")), err)
+        self.assertIn("waking two: runs are waiting and there is no room", err)
+        self.assertIn("two has room now; moving this there", err)
+        (self.t / "go").touch()
+        self.assertEqual(a.communicate(timeout=30)[0].strip(), str(self.t / "far"))
+
     def test_a_woken_machine_is_given_the_time_it_takes_to_start(self):
         (self.t / "far2/.config/remote").mkdir(parents=True)
         (self.t / "home/address").write_text("two someone@x 2\n")

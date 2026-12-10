@@ -525,16 +525,29 @@ class Caller:
         """While it waits in the queue, now and then: if another machine has room for
         it now, it is taken back here (it had not started) and the caller sends it
         there. A burst of calls then does not wait on one machine while another of
-        the pool sits idle (2026-12-10, 9 runs waiting on n4 and none on n8). A
-        machine too old to take a run back keeps it."""
+        the pool sits idle (2026-12-10, 9 runs waiting on n4 and none on n8). With
+        no room on any that answers, one that sleeps is woken, as when a run is
+        sent: the queue would otherwise wait for the next call to wake it (2026-12-11,
+        6 waiting on n4 while n8 slept). A machine too old to take a run back keeps it."""
+        looks, woke = 0, -WAKE_PAUSE
         while not self.ended.wait(MOVE_EVERY * random.uniform(0.75, 1.25)):
             if self.began or self.stopping:
                 return
             if not self.queued:
                 continue
+            looks += 1
             looked = [m for m in others if not (m.wake and asleep(m))]
-            free = [m for m, a in zip(looked, each(looked, room, connect=False)) if a and fits(a, o)]
-            if not free or self.began or self.stopping:
+            rooms = dict(zip(looked, each(looked, room, connect=False)))
+            free = [m for m in looked if rooms[m] and fits(rooms[m], o)]
+            if self.began or self.stopping or self.ended.is_set():
+                return
+            if not free:
+                sleeping = [m for m in others if m.wake and rooms.get(m) is None]
+                # Not on the first look, and once in a while: clients in a sandbox
+                # cannot leave the marks by which wakes are counted.
+                if sleeping and looks > 1 and time.monotonic() - woke >= WAKE_PAUSE:
+                    woke = time.monotonic()
+                    wake(sleeping, "runs are waiting and there is no room")
                 continue
             answer = self.machine.once(f"withdraw {self.id}")
             if answer is None or answer.strip() != "withdrawn":
