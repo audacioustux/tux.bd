@@ -830,6 +830,73 @@ class Remote(unittest.TestCase):
         self.assertEqual((p.returncode, out), (0, f"{far}\n{far}2\nend\n"), err)
         self.assertIn("--again: running it once more", err)
 
+    def withdraw(self, id):
+        return subprocess.run([str(self.t / "bin/ssh"), "-o", "ControlPath=" + str(self.t / "no-master"), "-p", "22", "x", f"withdraw {id}"],
+                              env=self.env, capture_output=True, text=True, timeout=30).stdout.strip()
+
+    def test_only_a_run_that_waits_is_taken_back(self):
+        hold = f"until [ -e {self.t}/go ]; do sleep 0.1; done"
+        a = self.start("sh", "-c", f"{hold}; echo a")
+        self.until(self.is_running(1))
+        b = self.start("echo", "b")
+        queue = self.t / "far/.local/state/remote/queue"
+        self.until(lambda: len(list(queue.iterdir())) == 1)
+        waiting = next(queue.iterdir()).name.partition("-")[2]
+        running = json.loads(next((self.t / "far/.local/state/remote/active").iterdir()).read_text())["id"]
+        self.assertEqual(self.withdraw(running), "started")
+        self.assertEqual(self.withdraw("0123456789abcdef"), "unknown")
+        self.assertEqual(self.withdraw(waiting), "withdrawn")
+        self.until(lambda: any(h["kind"] == "withdrawn" for h in self.history()))
+        # Its caller, with nowhere else to go, sends it again and it runs in its turn.
+        (self.t / "go").touch()
+        self.assertEqual(a.communicate(timeout=30)[0], "a\n")
+        out, err = b.communicate(timeout=60)
+        self.assertEqual((b.returncode, out), (0, "b\n"), err)
+        self.assertEqual([h["kind"] for h in self.history()].count("exit"), 2)
+
+    def test_a_run_waiting_in_a_queue_moves_to_a_machine_that_has_room(self):
+        self.two_machines()
+        (self.t / "far2.down").touch()  # so both go to the first
+        hold = f"until [ -e {self.t}/go ]; do sleep 0.1; done"
+        a = self.start("sh", "-c", f"{hold}; echo $HOME", REMOTE_MOVE_EVERY="1")
+        self.until(self.is_running(1))
+        b = self.start("sh", "-c", "echo $HOME", REMOTE_MOVE_EVERY="1")
+        self.until(lambda: "waiting: 1" in self.run_("--status").stdout)
+        (self.t / "far2.down").unlink()  # room there now
+        out, err = b.communicate(timeout=60)
+        self.assertEqual((b.returncode, out.strip()), (0, str(self.t / "far2")), err)
+        self.assertIn("two has room now; moving this there", err)
+        self.assertIn("withdrawn", [h["kind"] for h in self.history()])
+        self.assertFalse(a.poll(), "what runs stays where it runs")
+        (self.t / "go").touch()
+        out, err = a.communicate(timeout=30)
+        self.assertEqual((a.returncode, out.strip()), (0, str(self.t / "far")), err)
+        self.assertNotIn("moving", err)
+
+    def test_a_woken_machine_is_given_the_time_it_takes_to_start(self):
+        (self.t / "far2/.config/remote").mkdir(parents=True)
+        (self.t / "home/address").write_text("two someone@x 2\n")
+        self.asleep()
+        wake = self.t / "home/wake/two"
+        wake.write_text(f"#!/bin/sh\n(sleep 12; rm {self.t}/far2.down) >/dev/null 2>&1 &\n")  # longer than REMOTE_RETRY
+        began = time.monotonic()
+        r = self.run_("sh", "-c", "echo $HOME", timeout=90)
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, str(self.t / "far2")), r.stderr)
+        self.assertGreater(time.monotonic() - began, 12)
+
+    def test_a_wake_that_fails_ends_the_wait_at_once(self):
+        (self.t / "far2/.config/remote").mkdir(parents=True)
+        (self.t / "home/address").write_text("two someone@x 2\n")
+        self.asleep()
+        wake = self.t / "home/wake/two"
+        wake.write_text("#!/bin/sh\necho 'An error occurred (InsufficientInstanceCapacity)' >&2\nexit 254\n")
+        began = time.monotonic()
+        r = self.run_("true", timeout=90)
+        self.assertEqual(r.returncode, 69, r.stderr)
+        self.assertIn("two did not start: its wake ended 254", r.stderr)
+        self.assertLess(time.monotonic() - began, 30)
+        self.assertIn("InsufficientInstanceCapacity", (self.t / "state/wake.log").read_text())
+
     def test_with_room_the_machine_that_is_always_there_goes_first(self):
         self.two_machines("two someone@x 2", "one someone@x 22")
         wake = self.t / "home/wake/two"

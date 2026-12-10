@@ -19,16 +19,24 @@ falls back to running here. `remote --help` has the options and exit codes.
 
 - **Which worker:** one the run fits on now, the one with the most memory free,
   those that are always there before those that can be woken; if none, the one
-  with the fewest waiting. One that does not answer is left out. A run stays
-  where it started; each worker has its own queue, below.
+  with the fewest waiting. One that does not answer is left out. Each worker
+  has its own queue, below; a run that waits in one moves when another worker
+  of the pool has room for it now (it looks about once a minute). The worker
+  takes it back first, under the lock that starts runs (`withdraw ID`), so a
+  run that has started never moves. A worker too old to take runs back keeps
+  them, as before.
 - **Sleeping workers:** a worker with a script in `wake/NAME` (beside
   `address`) may be asleep, such as a spot machine (`../spot`). When a run finds
   no room anywhere and at least two are waiting, or no other worker answers, a
   sleeping one is woken: one at a time, five minutes apart at most, the one
   woken longest ago first, and one that did not come up after three wakes in a
   row not again for an hour. This run still queues where it can (with nothing else, on
-  the one waking), and later ones go to the woken machine once it answers. One
-  that did not answer is not asked again for a minute.
+  the one waking), and moves to the woken machine once it answers. A caller
+  waits for a machine it is waking as long as a start takes (`REMOTE_BOOT`, 15
+  minutes, within `--wait`), and not at all once the wake has failed: the wake
+  script ends non-zero when AWS refuses the start (no capacity), and asks again
+  while the machine is still stopping. One that did not answer is not asked
+  again for a minute.
 - **Slots:** `~/.config/remote/slots` on the worker, a number from 1 (the default)
   to 16, read whenever a run could start. More than the cores is fine: runs
   wait on disks and databases too. Fewer slots drain; nothing is stopped. 0

@@ -13,6 +13,9 @@ drops when one dies.
                                                the input), then attach
     attach ID OUT ERR                          its output from these offsets on
     cancel ID
+    withdraw ID                                take back a run that has not started,
+                                               to send it where there is room:
+                                               prints withdrawn, started or unknown
     status
     room                                       how full it is, as JSON
 """
@@ -79,6 +82,7 @@ RUN = re.compile(
 BASES = re.compile(r"bases(?: (?P<project>[a-z0-9][a-z0-9_-]{0,40}))?")  # alone: every project's, as older callers ask
 ATTACH = re.compile(rf"attach (?P<id>{ID}) (?P<out>[0-9]{{1,12}}) (?P<err>[0-9]{{1,12}})")
 CANCEL = re.compile(rf"cancel (?P<id>{ID})")
+WITHDRAW = re.compile(rf"withdraw (?P<id>{ID})")
 
 
 def refuse(why):
@@ -356,8 +360,8 @@ class Run:
 
     def __getattr__(self, name):
         # out, err: what it printed; note: what we tell its caller; lease: touched
-        # while a caller listens; cancel, acked: marks; result: how it ended.
-        if name in ("out", "err", "note", "lease", "cancel", "acked", "result", "script", "request", "alive"):
+        # while a caller listens; cancel, acked, withdrawn: marks; result: how it ended.
+        if name in ("out", "err", "note", "lease", "cancel", "acked", "withdrawn", "result", "script", "request", "alive"):
             return self.dir / name
         raise AttributeError(name)
 
@@ -482,6 +486,8 @@ class Supervisor:
     def start(self):
         r = self.request
         with admission():
+            if self.run.withdrawn.exists():  # under the same lock as `withdraw`: it never starts after
+                raise Ended(BUSY, "withdrawn", "taken back before it started, to run where there is room")
             now, ahead = active(), []
             for ticket in tickets():  # those that came before
                 id = ticket.name.partition("-")[2]
@@ -808,6 +814,18 @@ def status():
             print(f"  {time.strftime('%d %b %H:%M', time.localtime(h['at']))} {h['kind']} {h['code']} {h['label']}: waited {h['queued']} s, {h['total']} s in all, {h['peak']} of {h['mib']} MiB{cpu}, beside {h['beside']}")
 
 
+def withdraw(run):
+    """A run that waits is taken back, so that its caller sends it to a machine with
+    room; one that has started is not. Decided under the lock that starts runs."""
+    with admission():
+        if not run.request.exists():
+            return "unknown"
+        if run.result.exists() or any(a.get("id") == run.id for a in active().values()):
+            return "started"
+        run.withdrawn.touch()
+        return "withdrawn"
+
+
 def main():
     request = os.environ.get("SSH_ORIGINAL_COMMAND", "")
     for p in (QUEUE, ACTIVE, TREES, RUNS, SCRATCH):
@@ -841,6 +859,8 @@ def main():
     elif m := CANCEL.fullmatch(request):
         with contextlib.suppress(OSError):
             Run(m["id"]).cancel.touch()
+    elif m := WITHDRAW.fullmatch(request):
+        print(withdraw(Run(m["id"])))
     else:
         refuse("unknown request")
 

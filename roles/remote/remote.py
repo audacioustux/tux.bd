@@ -27,8 +27,10 @@ Exit codes: the command's own, and 2 refused, 69 the machine was not reached or
 was lost, 75 still busy after --wait or the project could not be set up there,
 76 something was killed for memory while commands ran side by side, 124 past -t,
 130 cancelled, 137 killed for memory. On 2, 69, 75 and 76 the command gave no
-verdict. It never runs here instead. One that waited on a spot unit AWS takes
-back goes to another machine by itself: it had not started.
+verdict. It never runs here instead. One that waits in a queue goes to another
+machine of the pool as soon as that has room for it, and one that waited on a
+spot unit AWS takes back goes to another by itself: neither had started. A
+machine woken for a run is given the time it takes to start, within --wait.
 """
 
 import contextlib
@@ -36,6 +38,7 @@ import errno
 import fcntl
 import json
 import os
+import random
 import re
 import secrets
 import shlex
@@ -55,6 +58,9 @@ STATE = Path(os.environ.get("REMOTE_STATE", Path.home() / ".local/state/remote")
 WAKE_WAITING = int(os.environ.get("REMOTE_WAKE_WAITING", 2))  # runs waiting, with no room anywhere, before a sleeping machine is woken
 WAKE_PAUSE = 300  # seconds a woken machine has to answer before another is woken
 WAKE_AGAIN = 3600  # seconds before one that did not answer after three wakes in a row is woken again
+BOOT = float(os.environ.get("REMOTE_BOOT", 900))  # seconds a woken machine may take to answer: a unit's first start after an update builds its devbox
+MOVE_EVERY = float(os.environ.get("REMOTE_MOVE_EVERY", 60))  # seconds between looks for room elsewhere while a run waits
+MOVES = 10  # times one run may move before it stays where it waits
 SENDS = int(os.environ.get("REMOTE_SENDS", 3))  # sends at once from this machine: each packs what changed, often a hundred MB
 REFUSED, LOST, CANCELLED = 2, 69, 130
 
@@ -136,6 +142,8 @@ class Machine:
         self.options = ["-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-i", str(HOME / "key"), "-o", f"UserKnownHostsFile={HOME / 'known_hosts'}", "-o", f"HostKeyAlias={self.name}"]
         self.options += ["-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=20", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3", "-o", "LogLevel=ERROR", "-F", "none", "-p", port]
         self.master = None
+        self.patience = RETRY  # seconds to come back in; more for one being woken
+        self.waker = None  # its wake, when this client woke it
 
     def ssh(self, *more):
         return ["ssh", *self.options, "-o", f"ControlPath={self.control}", "-o", "ControlMaster=no", *more]
@@ -156,8 +164,9 @@ class Machine:
             self.control.unlink()
 
     def again(self, what, attempt):
-        """`attempt` until it works, for a while: Wi-Fi drops."""
-        end, pause, error = time.monotonic() + RETRY, 1, ""
+        """`attempt` until it works, for a while: Wi-Fi drops, and a woken machine
+        takes minutes to start. A wake that AWS refused ends the wait at once."""
+        end, pause, error = time.monotonic() + self.patience, 1, ""
         while True:
             r = attempt()
             if r.returncode == 0:
@@ -171,6 +180,8 @@ class Machine:
             dropped = any(t in text for t in ("Could not read from remote repository", "the remote end hung up", "unexpected disconnect while reading sideband packet"))
             if r.returncode != 255 and not raced and not dropped:
                 raise Stop(REFUSED, f"{what}: {error[0]}")
+            if self.waker and self.waker.poll():
+                raise Stop(LOST, f"{self.name} did not start: its wake ended {self.waker.returncode} (the reason is in {STATE / 'wake.log'}); nothing ran")
             if time.monotonic() > end:
                 raise Stop(LOST, f"cannot reach the machine ({error[0]}); nothing ran")
             time.sleep(pause)
@@ -194,13 +205,15 @@ def machines(work):
     return [Machine(work, x) for x in lines]
 
 
-def each(workers, function):
-    """`function` on every machine at once; their results in the same order."""
+def each(workers, function, connect=True):
+    """`function` on every machine at once; their results in the same order. With
+    connect, each keeps a connection for what follows."""
     results = [None] * len(workers)
 
     def one(i):
         with contextlib.suppress(Exception):  # an answer it could not give is None
-            workers[i].connect()
+            if connect:
+                workers[i].connect()
             results[i] = function(workers[i])
 
     threads = [threading.Thread(target=one, args=(i,), daemon=True) for i in range(len(workers))]
@@ -224,15 +237,6 @@ def choose(workers, o):
         workers[0].connect()
         return workers[0]
 
-    def room(m):
-        with contextlib.suppress(subprocess.TimeoutExpired, ValueError):
-            r = subprocess.run([*m.ssh(m.address), "room"], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
-            if r.returncode == REFUSED:  # older: it runs, but cannot say how full it is
-                return {"slots": 0, "running": 0, "alone": False, "waiting": 0, "free": 0, "most": 1 << 30}
-            if r.returncode == 0:
-                return json.loads(r.stdout)
-        return None
-
     awake = [m for m in workers if not (m.wake and asleep(m))]
     rooms = dict.fromkeys(workers) | dict(zip(awake, each(awake, room)))
     for m in workers:
@@ -241,8 +245,7 @@ def choose(workers, o):
     answered = [m for m in workers if rooms[m] and o["mib"] <= rooms[m]["most"]] or [m for m in workers if rooms[m]]
 
     def now(m):
-        a = rooms[m]
-        return a["running"] < a["slots"] and not a["alone"] and not (o["exclusive"] and a["running"]) and o["mib"] <= a["free"] and not a["waiting"]
+        return fits(rooms[m], o)
 
     def rank(m):
         return (not now(m), now(m) and m.wake is not None, rooms[m]["waiting"], -rooms[m]["free"])
@@ -251,6 +254,8 @@ def choose(workers, o):
     if not any(now(m) for m in answered) and (not answered or sum(rooms[m]["waiting"] for m in answered) >= WAKE_WAITING):
         waking = wake([m for m in workers if m.wake and rooms[m] is None], "runs are waiting and there is no room" if answered else "nothing else answers")
     best = min(answered, key=rank) if answered else waking or workers[0]
+    if best is waking:  # it starts: as long as that takes, within the wait
+        best.patience = max(RETRY, min(BOOT, o["wait"]))
     for m in workers:
         if m is not best:
             m.close()
@@ -258,6 +263,22 @@ def choose(workers, o):
         best.connect()
     say(f"on {best.name}")
     return best
+
+
+def room(m):
+    """How full it is, as it says; None if it did not answer."""
+    with contextlib.suppress(subprocess.TimeoutExpired, ValueError):
+        r = subprocess.run([*m.ssh(m.address), "room"], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
+        if r.returncode == REFUSED:  # older: it runs, but cannot say how full it is
+            return {"slots": 0, "running": 0, "alone": False, "waiting": 0, "free": 0, "most": 1 << 30}
+        if r.returncode == 0:
+            return json.loads(r.stdout)
+    return None
+
+
+def fits(a, o):
+    """Whether a run starts there now: a place, its memory, and no queue before it."""
+    return a["running"] < a["slots"] and not a["alone"] and not (o["exclusive"] and a["running"]) and o["mib"] <= a["free"] and not a["waiting"]
 
 
 def mark(m, what):
@@ -331,7 +352,7 @@ def wake(sleeping, why):
         log = open(os.devnull, "a")
     try:
         with log:
-            subprocess.Popen([str(m.wake)], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+            m.waker = subprocess.Popen([str(m.wake)], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
     except OSError as e:
         say(f"cannot wake {m.name}: {e}")
         return None
@@ -439,6 +460,9 @@ class Caller:
         self.stopping = False
         self.began = False  # its command started: it is not to be sent again
         self.reclaimed = False  # its spot unit is being taken back (remote-serve's TAKEN_BACK)
+        self.queued = False  # it waits there for a place
+        self.moved = False  # taken back before it started, to go where there is room
+        self.ended = threading.Event()
 
     def listen(self):
         heard = time.monotonic()
@@ -473,6 +497,7 @@ class Caller:
                         f.flush()
                     elif kind == b"m":  # sent from its start again after a reconnection
                         self.began = self.began or b"remote: started" in data
+                        self.queued = self.queued or b"this one is in the queue" in data
                         self.reclaimed = self.reclaimed or b"AWS is taking this machine back" in data
                         fresh = data[max(0, self.seen[b"m"] - notes) :]
                         notes += len(data)
@@ -495,6 +520,30 @@ class Caller:
         if self.reclaimed:
             raise Stop(LOST, "AWS took the machine back (a spot stop); the command did not finish" if self.began else "AWS took the machine back (a spot stop) before the command started")
         raise Stop(LOST, "lost the machine; the command may not have finished")
+
+    def move(self, others, o):
+        """While it waits in the queue, now and then: if another machine has room for
+        it now, it is taken back here (it had not started) and the caller sends it
+        there. A burst of calls then does not wait on one machine while another of
+        the pool sits idle (2026-12-10, 9 runs waiting on n4 and none on n8). A
+        machine too old to take a run back keeps it."""
+        while not self.ended.wait(MOVE_EVERY * random.uniform(0.75, 1.25)):
+            if self.began or self.stopping:
+                return
+            if not self.queued:
+                continue
+            looked = [m for m in others if not (m.wake and asleep(m))]
+            free = [m for m, a in zip(looked, each(looked, room, connect=False)) if a and fits(a, o)]
+            if not free or self.began or self.stopping:
+                continue
+            answer = self.machine.once(f"withdraw {self.id}")
+            if answer is None or answer.strip() != "withdrawn":
+                if answer is None or answer.strip() == "started":
+                    return
+                continue
+            self.moved = True
+            say(f"{free[0].name} has room now; moving this there, as it had not started")
+            return
 
     def read(self, size):
         data = self.p.stdout.read(size)
@@ -572,7 +621,7 @@ def main(argv):
             s = snapshot(o, work)
             script = prologue.read_bytes() + b"\n" + shlex.join(command).encode() + b"\n"
             held = job_turn()  # noqa: F841 (kept until this client ends)
-            asked, sent, again, gone = time.monotonic(), 0, False, []
+            asked, sent, again, gone, moves = time.monotonic(), 0, False, [], 0
             while True:
                 unseen = False
                 machine = choose([m for m in workers if m not in gone] or workers, o)
@@ -591,16 +640,29 @@ def main(argv):
                 else:
                     request = f"run {id} {project} {s['commit']} {base} {o['seconds']} {o['mib']} {o['exclusive']} {max(wait, 1)} {len(script)} {s['label']}"
                     caller = Caller(machine, id, request, script)
+                    others = [m for m in workers if m is not machine and m not in gone]
+                    mover = threading.Thread(target=caller.move, args=(others, o), daemon=True)
+                    if others and moves < MOVES:
+                        mover.start()
                     try:
                         result = caller.listen()
                     except Stop as e:
                         # Out of sight for good. On a spot unit taken back, what had not
-                        # started never would (it was held). Otherwise it may have started
-                        # unseen: only --again sends it, as one that ran.
-                        if e.code != LOST or not (caller.reclaimed or o["again"]):
+                        # started never would (it was held), nor one taken back to move.
+                        # Otherwise it may have started unseen: only --again sends it, as
+                        # one that ran.
+                        if e.code != LOST or not (caller.reclaimed or caller.moved or o["again"]):
                             raise
                         result = {"code": LOST, "kind": "lost", "message": e.message}
-                        unseen = not caller.reclaimed
+                        unseen = not (caller.reclaimed or caller.moved)
+                    finally:
+                        caller.ended.set()
+                        if mover.is_alive():
+                            mover.join(40)  # it may hold connections the next choice makes
+                    if caller.moved or result["kind"] == "withdrawn":
+                        moves += 1
+                        machine.close()
+                        continue
                 # A machine that restarts (an update) loses what waits there. None of it
                 # ran, so it goes again, with what is left of its wait. One that ran goes
                 # again once with --again, with a new wait, to another machine if any.
