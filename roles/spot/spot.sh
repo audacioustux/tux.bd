@@ -70,6 +70,20 @@ instance() {
   echo "$id"
 }
 
+# Root on a machine's host by its instance id, through the Instance Connect Endpoint.
+admin() {
+  id=$1
+  shift
+  ssh -i "$HOME/.ssh/spot_admin" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o "HostKeyAlias=spot-$id" \
+    -o ConnectTimeout=30 -o "ProxyCommand=aws ec2-instance-connect open-tunnel --instance-id $id" "root@$id" "$@"
+}
+
+# A unit that is a group's machine (group.tf): its group's name, or nothing.
+group() {
+  aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names "spot-$1" \
+    --query 'AutoScalingGroups[0].AutoScalingGroupName' --output text | grep -v '^None$' || true
+}
+
 # Into the developer's home: stdin to FILE, with MODE, whole or not at all.
 put() {
   sudo -u "$user" sh -c 'umask 077 && mkdir -p "${1%/*}" && cat > "$1.new" && chmod "$2" "$1.new" && mv "$1.new" "$1"' put "$1" "$2"
@@ -106,7 +120,35 @@ UNIT
     first=
     sudo -u "$user" test -e "$home/.config/systemd/user/remote-$name.service" || first=1
     forward "$name" "$(unit hostname)" "$port"
-    put "$remote/wake/$name" 755 <<WAKE
+    if [ "$(unit group)" != null ]; then
+      put "$remote/wake/$name" 755 <<WAKE
+#!/bin/sh
+# Starts $name, a spot unit that is its group's machine (tux.bd roles/spot,
+# group.tf), when runs wait and no worker has room: \`remote\` runs it. Written
+# by spot.sh place. The key in wake.env may set the units' groups' size and read
+# how that went, nothing else. AWS tries each type the group allows; a launch
+# it could not make shows as a failed activity, and ends this non-zero, so that
+# \`remote\` stops waiting for the unit.
+set -a
+. "\${0%/*}/../wake.env"
+asg() { aws autoscaling "\$@" --region $region --output text; }
+before=\$(asg describe-scaling-activities --auto-scaling-group-name $(unit group) --max-items 1 --query 'Activities[0].ActivityId')
+asg set-desired-capacity --auto-scaling-group-name $(unit group) --desired-capacity 1 || exit
+tries=0
+while [ "\$tries" -lt 30 ]; do
+  [ "\$(asg describe-auto-scaling-groups --auto-scaling-group-names $(unit group) --query 'length(AutoScalingGroups[0].Instances)')" = 0 ] || exit 0
+  # shellcheck disable=SC2046 # two words: its id and how it went
+  set -- \$(asg describe-scaling-activities --auto-scaling-group-name $(unit group) --max-items 1 --query 'Activities[0].[ActivityId,StatusCode]')
+  if [ "\${1:-}" != "\$before" ] && [ "\${2:-}" = Failed ]; then
+    asg describe-scaling-activities --auto-scaling-group-name $(unit group) --max-items 1 --query 'Activities[0].StatusMessage' >&2
+    exit 1
+  fi
+  tries=\$((tries + 1))
+  sleep 10
+done
+WAKE
+    else
+      put "$remote/wake/$name" 755 <<WAKE
 #!/bin/sh
 # Starts $name, a spot unit (tux.bd roles/spot), when runs wait and no worker
 # has room: \`remote\` runs it. Written by spot.sh place. The key in wake.env
@@ -128,6 +170,7 @@ until out=\$(aws ec2 start-instances --region $region --instance-ids $(unit inst
 done
 echo "\$out"
 WAKE
+    fi
     known "$name"
     # Into the workers every project uses, once: which serve them after that is
     # the developer's to change, and a placement again keeps it.
@@ -152,6 +195,130 @@ WAKE
     echo "$name: on 127.0.0.1:$port for $user, woken by $remote/wake/$name"
   done
   echo "remote --status (as $user) lists them: asleep until runs wait with no room elsewhere"
+}
+
+# An image of the units' system at origin/main (group.nix), for the units that
+# are a group's machine: a machine of the stock image builds the system for its
+# next start and powers off (image-data.sh), and its disk becomes the image. Once
+# per revision, about ten minutes and a few cents; the newest three are kept.
+image() {
+  git -C "$here" fetch --quiet origin main
+  rev=$(git -C "$here" rev-parse origin/main)
+  git -C "$here" cat-file -e "$rev:roles/spot/group.nix" 2>/dev/null || die "origin/main has no roles/spot/group.nix: push first"
+  name=tux-unit-$(echo "$rev" | cut -c1-12)
+  have=$(aws ec2 describe-images --owners self --filters "Name=name,Values=$name" --query 'Images[0].ImageId' --output text)
+  [ "$have" = None ] || { echo "$name: $have, made already"; return 0; }
+  # shellcheck disable=SC2016 # JMESPath, not the shell
+  stock=$(aws ec2 describe-images --owners 427812963091 --filters 'Name=name,Values=nixos/26.05*' 'Name=architecture,Values=arm64' \
+    --query 'sort_by(Images, &CreationDate)[-1].ImageId' --output text)
+  root=$(aws ec2 describe-images --image-ids "$stock" --query 'Images[0].RootDeviceName' --output text)
+  group=$(aws ec2 describe-security-groups --filters Name=group-name,Values=spot-unit --query 'SecurityGroups[0].GroupId' --output text)
+  data=$(mktemp)
+  trap 'rm -f "$data"' EXIT
+  sed "s/@revision@/$rev/g" "$here/image-data.sh" > "$data"
+  id=
+  for type in m8g.large m7g.large c8g.large c7g.large; do
+    id=$(aws ec2 run-instances --image-id "$stock" --instance-type "$type" --security-group-ids "$group" \
+      --block-device-mappings "DeviceName=$root,Ebs={VolumeSize=16,VolumeType=gp3,Encrypted=true,DeleteOnTermination=true}" \
+      --instance-initiated-shutdown-behavior stop --metadata-options HttpTokens=required,HttpPutResponseHopLimit=1 \
+      --user-data "file://$data" --tag-specifications "ResourceType=instance,Tags=[{Key=Name,Value=unit-image},{Key=tux.bd,Value=roles/spot}]" \
+      --query 'Instances[0].InstanceId' --output text) && break
+  done
+  [ -n "$id" ] || die "no machine to build the image on"
+  echo "$name: building on $id ($type); about ten minutes"
+  state=
+  for _ in $(seq 240); do
+    state=$(aws ec2 describe-instances --instance-ids "$id" --query 'Reservations[0].Instances[0].State.Name' --output text)
+    [ "$state" != stopped ] || break
+    sleep 15
+  done
+  said=$(aws ec2 get-console-output --instance-id "$id" --latest --query Output --output text | grep -ao 'unit-image: [a-z]* *[0-9a-f]*' | tail -n 1) || said=
+  if [ "$state" != stopped ] || [ "$said" != "unit-image: built $rev" ]; then
+    aws ec2 terminate-instances --instance-ids "$id" --output text >/dev/null
+    die "$name: not made (${said:-no word from $id}; $state); its machine is ended"
+  fi
+  ami=$(aws ec2 create-image --instance-id "$id" --name "$name" --description "tux.bd roles/spot unit-group at $rev" \
+    --tag-specifications "ResourceType=image,Tags=[{Key=tux.bd,Value=roles/spot},{Key=revision,Value=$rev}]" \
+    "ResourceType=snapshot,Tags=[{Key=tux.bd,Value=roles/spot},{Key=Name,Value=$name}]" --query ImageId --output text)
+  for _ in $(seq 120); do
+    [ "$(aws ec2 describe-images --image-ids "$ami" --query 'Images[0].State' --output text)" != available ] || break
+    sleep 15
+  done
+  aws ec2 terminate-instances --instance-ids "$id" --output text >/dev/null
+  echo "$name: $ami"
+  # The newest three are kept; an older one goes with its snapshot.
+  # shellcheck disable=SC2016 # JMESPath, not the shell
+  aws ec2 describe-images --owners self --filters 'Name=name,Values=tux-unit-*' 'Name=tag:tux.bd,Values=roles/spot' \
+    --query 'sort_by(Images, &CreationDate)[:-3].[ImageId, BlockDeviceMappings[0].Ebs.SnapshotId]' --output text |
+    while read -r old snapshot; do
+      aws ec2 deregister-image --image-id "$old" && aws ec2 delete-snapshot --snapshot-id "$snapshot" && echo "removed $old, older than the newest three"
+    done
+  echo "next: task spot:apply, so that the groups' templates start it"
+}
+
+# Moves a unit onto its group (../../docs/plan-stable-spot.md, step 2), after the
+# apply that made its volume, empty. On its old machine: runs drained (held as
+# idle.sh holds it), Docker stopped, Docker's data and the unit's identity copied
+# to the volume, labelled `unit`. Then the old machine is stopped by the user, so
+# its persistent request cannot restart it, with the same tunnel, beside the new.
+migrate() {
+  name=$1
+  [ -n "$name" ] || die "which unit? such as n8"
+  out=$(tf output -json) # holds secrets: never shown
+  volume=$(echo "$out" | jq -r --arg n "$name" '.units.value[$n].volume // empty')
+  old=$(echo "$out" | jq -r --arg n "$name" '.units.value[$n].old // empty')
+  [ -n "$volume" ] && [ -n "$old" ] || die "$name is not being moved: set group = true for it (instance stays true), and apply"
+  [ "$(aws ec2 describe-volumes --volume-ids "$volume" --query 'Volumes[0].State' --output text)" = available ] ||
+    die "$volume is attached somewhere: is $name's group serving already?"
+  if [ "$(aws ec2 describe-instances --instance-ids "$old" --query 'Reservations[0].Instances[0].State.Name' --output text)" != running ]; then
+    aws ec2 start-instances --instance-ids "$old" --output text >/dev/null
+    aws ec2 wait instance-running --instance-ids "$old"
+  fi
+  for _ in $(seq 30); do admin "$old" true 2>/dev/null && break; sleep 10; done
+  echo "$name: draining its old machine; what runs there ends as it would"
+  admin "$old" bash -s <<'DRAIN'
+set -eu
+node=$(cat /var/lib/spot/node)
+home=/var/lib/docker/volumes/${node}_home/_data
+slots=$home/.config/remote/slots
+if [ -d "${slots%/*}" ] && [ ! -s /var/lib/spot/held ]; then
+  was=$(cat "$slots" 2>/dev/null) || was=
+  [ "${was:-0}" != 0 ] || was=8
+  echo "$was" > /var/lib/spot/held
+fi
+[ ! -d "${slots%/*}" ] || echo 0 > "$slots"
+devbox=$(docker ps --quiet --filter "label=com.docker.compose.project=$node" --filter label=com.docker.compose.service=devbox | head -n 1)
+while [ -n "$devbox" ]; do
+  n=$(docker exec --env HOME=/home/vscode --env SSH_ORIGINAL_COMMAND=room "$devbox" remote-serve | jq '.running + .waiting') || n=0
+  [ "$n" != 0 ] || break
+  echo "  $n running or waiting"
+  sleep 30
+done
+systemctl stop guest.service docker.socket docker.service
+DRAIN
+  aws ec2 attach-volume --volume-id "$volume" --instance-id "$old" --device /dev/sdf --output text >/dev/null
+  aws ec2 wait volume-in-use --volume-ids "$volume"
+  echo "$name: copying Docker's data and its identity to $volume"
+  admin "$old" bash -s "$volume" <<'COPY'
+set -eu
+device=/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_${1/-/}
+for _ in $(seq 60); do [ -e "$device" ] && break; sleep 2; done
+[ -n "$(blkid --output value --match-tag TYPE "$device" || true)" ] || mkfs.ext4 -q -L unit "$device"
+[ "$(blkid --output value --match-tag LABEL "$device")" = unit ] || { echo "$1 has a file system not labelled unit: left alone" >&2; exit 1; }
+mkdir -p /mnt/unit
+mount "$device" /mnt/unit
+nix shell nixpkgs#rsync --command rsync -aHAX --numeric-ids --info=progress2 /var/lib/docker/ /mnt/unit/docker/
+nix shell nixpkgs#rsync --command rsync -aHAX --numeric-ids /var/lib/spot/ /mnt/unit/spot/
+sync
+umount /mnt/unit
+COPY
+  aws ec2 detach-volume --volume-id "$volume" --output text >/dev/null
+  aws ec2 wait volume-available --volume-ids "$volume"
+  aws ec2 stop-instances --instance-ids "$old" --output text >/dev/null
+  aws ec2 wait instance-stopped --instance-ids "$old"
+  status=$(aws ec2 describe-spot-instance-requests --filters "Name=instance-id,Values=$old" --query 'SpotInstanceRequests[0].Status.Code' --output text)
+  [ "$status" = instance-stopped-by-user ] || echo "note: $old's spot request says $status, not instance-stopped-by-user: AWS could start it again" >&2
+  echo "$name: moved to $volume; its old machine $old is stopped, the way back. Next: task spot:place, then a run (or task spot:start -- $name) wakes it"
 }
 
 setup() {
@@ -182,8 +349,10 @@ check() {
   tofu -chdir="$here" init -backend=false -input=false >/dev/null
   tofu -chdir="$here" fmt -check -diff
   tofu -chdir="$here" validate
-  nix eval --raw "$here#nixosConfigurations.unit.config.system.build.toplevel.drvPath" >/dev/null
-  echo "spot: well formed, and the units' system evaluates"
+  for system in unit unit-group; do
+    nix eval --raw "$here#nixosConfigurations.$system.config.system.build.toplevel.drvPath" >/dev/null
+  done
+  echo "spot: well formed, and the units' systems evaluate"
 }
 
 case ${1:-} in
@@ -202,17 +371,35 @@ status)
   # every spot request in the region not yet closed: after a unit is removed, none of its may be left
   aws ec2 describe-spot-instance-requests --filters "Name=state,Values=open,active,disabled" --output table \
     --query 'SpotInstanceRequests[].{instance: InstanceId, request: State, status: Status.Code}'
+  # shellcheck disable=SC2016 # JMESPath, not the shell
+  aws autoscaling describe-auto-scaling-groups --filters "Name=tag:tux.bd,Values=roles/spot" --output table \
+    --query 'AutoScalingGroups[].{group: AutoScalingGroupName, size: DesiredCapacity, machines: length(Instances)}'
   ;;
 start | stop)
   with_aws
-  aws ec2 "$1-instances" --instance-ids "$(instance "${2:-}")" --output text
+  [ -n "${2:-}" ] || die "which unit? such as n7"
+  if g=$(group "$2") && [ -n "$g" ]; then
+    size=0
+    [ "$1" = stop ] || size=1
+    aws autoscaling set-desired-capacity --auto-scaling-group-name "$g" --desired-capacity "$size"
+    echo "$g: size $size"
+  else
+    aws ec2 "$1-instances" --instance-ids "$(instance "$2")" --output text
+  fi
   ;;
 ssh)
   with_aws
   id=$(instance "${2:-}")
   shift 2
-  exec ssh -i "$HOME/.ssh/spot_admin" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o "HostKeyAlias=spot-$id" \
-    -o "ProxyCommand=aws ec2-instance-connect open-tunnel --instance-id $id" "root@$id" "$@"
+  admin "$id" "$@"
+  ;;
+image)
+  with_aws
+  image
+  ;;
+migrate)
+  with_aws
+  migrate "${2:-}"
   ;;
 *) tf "$@" ;;
 esac

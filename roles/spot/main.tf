@@ -20,13 +20,17 @@ provider "aws" {
 provider "cloudflare" {} # CLOUDFLARE_API_TOKEN, from spot.sh
 
 variable "units" {
-  description = "The units, by name: the zone each lives in (two, so one short of capacity leaves the other), its tunnel (ssh-<n>, ../../docs/fabric.md) and, where it needs more than var.disk, its disk"
-  type        = map(object({ zone = string, tunnel = string, disk = optional(number) }))
+  description = "The units, by name: the zone each lives in (two, so one short of capacity leaves the other), its tunnel (ssh-<n>, ../../docs/fabric.md), where it needs more than var.disk, its disk; whether it is a group's machine (group.tf), and whether its own instance is kept (the old one of a unit moved to a group, stopped, until instance = false)"
+  type        = map(object({ zone = string, tunnel = string, disk = optional(number), group = optional(bool, false), instance = optional(bool, true) }))
   default = {
     # Room for its project's Rust builds beside the gates that need 18 GiB free (2026-12-08).
     n7 = { zone = "ap-south-1b", tunnel = "ssh-8", disk = 120 }
     # Room for several projects' trees and shells at once (it filled at 64, 2026-12-08).
     n8 = { zone = "ap-south-1c", tunnel = "ssh-9", disk = 100 }
+  }
+  validation {
+    condition     = alltrue([for u in values(var.units) : u.group || u.instance])
+    error_message = "A unit is a group's machine, or has its own instance, or both while it moves."
   }
 }
 
@@ -77,8 +81,11 @@ variable "budget" {
 
 output "units" {
   description = "Each unit's instance, name in Cloudflare and devbox host key: what place.sh gives the developer"
-  value = { for name, u in aws_instance.unit : name => {
-    instance = u.id
+  value = { for name, u in var.units : name => {
+    instance = u.group ? null : aws_instance.unit[name].id
+    group    = u.group ? aws_autoscaling_group.unit[name].name : null
+    volume   = u.group ? aws_ebs_volume.unit[name].id : null
+    old      = u.group && u.instance ? aws_instance.unit[name].id : null
     hostname = cloudflare_zero_trust_access_application.unit[name].domain
     host_key = trimspace(tls_private_key.devbox[name].public_key_openssh)
     lanes = { for k, l in local.lanes : l.lane => {

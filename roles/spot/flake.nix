@@ -10,5 +10,11 @@
       specialArgs.repo = self.sourceInfo.outPath;
       modules = [ ./unit.nix { nixpkgs.hostPlatform = "aarch64-linux"; } ];
     };
+    # A unit that is its Auto Scaling group's machine (group.nix), booted from an
+    # image of this system (spot.sh image).
+    nixosConfigurations.unit-group = nixpkgs.lib.nixosSystem {
+      specialArgs.repo = self.sourceInfo.outPath;
+      modules = [ ./unit.nix ./group.nix { nixpkgs.hostPlatform = "aarch64-linux"; } ];
+    };
   };
 }

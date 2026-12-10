@@ -19,6 +19,7 @@ worker has room. Free workers come first, so the units take only the overflow.
 | `lanes.json` | each unit's lanes: more containers beside its devbox, each a service in `devbox.yaml` with a name in Cloudflare and a port on the laptop. `bpf`, on n7: the devbox's store, home and slots, its own network namespace, and logins that hold BPF and NET_ADMIN (and nothing else), so its runs can load eBPF programs and make network devices there; its filter has no performance counters |
 | `idle.sh` | each minute: nothing running or waiting for 15 minutes, so hold, look again two minutes later, and power off (a stop) |
 | `reclaim.sh` | AWS's two-minute warning of a spot stop: hold the unit (slots 0) and tell the devbox, so what waits there goes to another worker and a run cut says why (`remote --again` runs one once more) |
+| `group.tf`, `group.nix`, `unit-volume.sh`, `spot-end.sh`, `image-data.sh` | a unit that is an Auto Scaling group's machine (below, and `../../docs/plan-stable-spot.md`, step 2): any Graviton type with spot capacity in its zone, from an image of its system, its state on a volume of its own |
 | `spot.sh`, `Taskfile.yml` | everything above, from the laptop's admin account: `task spot:…`; `task spot:check` needs no credentials (CI runs it) |
 
 ## What it costs (Mumbai, December 2026)
@@ -109,6 +110,35 @@ devbox's images. Later starts take one or two.
   the units, which then stop on their own.
 - **Removing** a unit: its line out of `units`, then plan and apply. Check
   `task spot:status` afterwards for a spot request left open.
+
+## Units that are a group's machine
+
+A unit with `group = true` in `units` is not one machine but an Auto Scaling
+group of size 0 or 1 (`group.tf`): any Graviton type of 8 to 16 cores and 32 to
+64 GiB with spot capacity in its zone, so AWS's taking one back costs a few
+minutes instead of the hours one type alone can be short (placement scores of 1
+to 3 a type, 9 for them together, 2026-12-11).
+
+- **The unit is its volume**: Docker's data and `/var/lib/spot`, on a gp3 volume
+  labelled `unit` that no plan destroys. A machine attaches it at start
+  (`unit-volume.sh`); Docker, the guest, idle and reclaim cannot start without it.
+- **A machine comes from an image** of `#unit-group` (`task spot:image`, once per
+  revision, the newest three kept): no build at boot. Then `task spot:apply`
+  points the template at it; the next machine starts it.
+- **Waking** sets the size to 1 and reports a launch AWS could not make, so
+  `remote` stops waiting. **Every way down ends the machine and sets the size to
+  0** (`spot-end`): idle, a machine that cannot have its volume, and CloudWatch
+  for 45 idle minutes or 15 of failed status checks. A machine that powered off
+  would be replaced. AWS taking one back leaves the size at 1: the group starts
+  another, which takes the volume and serves again unasked.
+- **Its machine has a role**: it may attach its unit's volume and end itself,
+  nothing else; the devbox cannot reach the metadata service.
+- **Moving a unit** onto its group: `group = true` (keeping `instance`), `task
+  spot:image`, `task spot:apply` (its empty volume and group; the old machine
+  renamed `NAME-old`), `task spot:migrate -- NAME` (drains the old machine, copies
+  Docker's data and its identity to the volume, stops the old machine by hand so
+  its spot request cannot start it again), `task spot:place`. The old machine
+  stays, stopped, as the way back; `instance = false` removes it later.
 
 ## To see once, after the first apply
 

@@ -44,6 +44,15 @@ tasks:
     desc: "Stop a unit by hand, cutting off what runs: task spot:stop -- n7 (they stop themselves when idle)"
     cmd: ./spot.sh stop {{.CLI_ARGS}}
 
+  image:
+    desc: "An image of the units' system at origin/main, for the units that are a group's machine (about ten minutes, a few cents)"
+    cmd: ./spot.sh image
+
+  migrate:
+    desc: "Move a unit onto its group, after the apply that made its volume: task spot:migrate -- n8 (drains it first)"
+    interactive: true
+    cmd: ./spot.sh migrate {{.CLI_ARGS}}
+
   ssh:
     desc: "Root on a unit's host: task spot:ssh -- n7 [COMMAND]"
     interactive: true

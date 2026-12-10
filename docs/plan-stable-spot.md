@@ -1,6 +1,6 @@
 # Plan: spot units that survive spot
 
-Status: step 1 built and live (2026-12-11). Step 2 revised 2026-12-11 for review, not built.
+Status: step 1 built and live (2026-12-11). Step 2 revised and built 2026-12-11 (branch spot-groups), not applied.
 
 ## What happened, 8-9 Dec
 
@@ -70,68 +70,103 @@ devbox and the projects' caches (n8's are 70 GB), which the first version of thi
 gave up (an image per commit, the store in S3, identity in Parameter Store). That version
 is set aside, below.
 
-### The design
+### The design (after review, 2026-12-11)
 
-- **A unit is its volume.** Each unit's state moves to a volume of its own (gp3, in its
-  zone, today's size): Docker's data (`/var/lib/docker`: the built devbox image, its store
-  and home) and the unit's identity (`/var/lib/spot`: its name, tunnel token and devbox
-  host key). It is made from a snapshot of the unit's root volume today, so nothing is
-  built or fetched again; it is mounted by its volume id (its file system's label is the
-  stock image's, `nixos`), at `/unit`, with those two folders bound from it. The tunnel
-  token leaves user data, where anyone who may read launch templates could see it.
-- **A machine is disposable.** One Auto Scaling group per unit: minimum 0, maximum 1, the
-  unit's zone only, a launch template of the stock NixOS image (as today), and a
-  mixed-instances policy by attributes: arm64, 8 to 16 cores, 32 to 64 GiB, current
-  generation, not burstable (the ten types above, and new ones as AWS adds them).
+Reviewed adversarially by Fable on 11 Dec (build with changes; all taken below). Sol and
+MiniMax review it before anything is applied.
+
+- **A unit is its volume.** Each unit's state is on a volume of its own: gp3, in its zone,
+  its file system labelled `unit` (one machine has one unit's volume), holding Docker's data (`/var/lib/docker`: the
+  built devbox image, its store and home) and the unit's identity (`/var/lib/spot`: its
+  name, tunnel token and devbox host key). A new volume, filled by copying those two
+  folders from the old root with Docker stopped: not a snapshot of the old root, whose
+  `nixos` and `ESP` labels would make a machine with both disks boot either, and whose
+  blocks would load lazily on first read. The tunnel token leaves user data.
+- **A machine is disposable, and comes from an image of its system.** `spot.sh image`,
+  once per revision: a small on-demand machine of the stock NixOS image builds the
+  unit's system for its next start, forgets its own host keys and machine id, and
+  powers off; its disk becomes the image (`create-image`). No KVM (NixOS's own image
+  builders need it, and these machines have none), no S3, a few cents. A unit's machine
+  boots straight into it: no build at boot, nothing fetched from GitHub or the NixOS
+  cache, about two minutes from launch to serving (to be measured), one boot.
+- **One Auto Scaling group per unit**: minimum 0, maximum 1, the unit's zone only, a
+  launch template of the image with an explicit 16 GiB root, the metadata service as
+  the account's (tokens, one hop), shutdown = terminate, and a mixed-instances policy by
+  attributes: Graviton (CPU maker AWS), 8 to 16 cores, 32 to 64 GiB, current generation,
+  not burstable, no accelerators, spot price at most 50% over the cheapest match.
   Allocation `price-capacity-optimized`. Capacity rebalancing off: it starts the
-  replacement while the old machine still holds the volume, and the reclaim watcher (step
-  1) already uses the two-minute warning.
-- **Boot.** User data (per unit, no secrets: the unit's name, the revision, the volume id)
-  attaches the volume, waiting while a reclaimed machine still releases it (a minute or
-  two), then does what today's first start does: `nixos-rebuild boot` at the revision and
-  a reboot. The unit's system mounts the volume and starts Docker after it. The machine
-  role may attach that one volume and end its own machine, nothing else; the metadata
-  service stays at one hop, so the devbox (a container) cannot use the role.
-- **Wake** sets the group's desired size to 1 (the wake key may do that, on the units'
-  groups only, instead of `StartInstances`). Two wakes at once are still one machine.
-- **Idle**: `idle.sh` ends its machine with the size decremented
-  (`terminate-instance-in-auto-scaling-group --should-decrement-desired-capacity`). The
-  backstop alarm (no processor use for 45 minutes) moves from the instance to the group,
-  and sets the size to 0.
+  replacement while the old machine still holds the volume, and the reclaim watcher
+  (step 1) already uses the two-minute warning. The quota: a 16-core type takes 16 spot
+  vCPUs, not 8.
+- **Boot order** (`group.nix`): `unit-volume.service` reads the volume's id from user data
+  (`volume=vol-...`, no secrets), attaches it (retrying through `VolumeInUse` for ten
+  minutes, as a reclaimed machine releases it), and waits for its device by id. `/unit`
+  mounts it (`nofail`, `_netdev`, requiring that service); `/var/lib/docker` and
+  `/var/lib/spot` are bound from it. `docker.service` and `docker.socket` require the
+  mount and assert it (`AssertPathIsMountPoint`), so Docker never starts on an empty
+  `/var/lib/docker`; the guest, idle and reclaim services require `/var/lib/spot`. A
+  machine that cannot get its volume ends itself (below).
+- **Every way down ends the machine and lowers the size**: `idle.sh`, a failed volume, and
+  the backstop all call `terminate-instance-in-auto-scaling-group
+  --should-decrement-desired-capacity`, never a poweroff (which the group would replace,
+  forever if the cause stays). The backstop alarm (no processor use for 45 minutes, by the
+  group's dimension) goes through a step scaling policy that sets the size to 0.
+- **Wake** sets the group's size to 1, then watches the group's scaling activities for a
+  few minutes and ends non-zero on a failed launch, so `remote` stops waiting at once, as
+  with a refused start today. The wake key may set the size and read activities, on the
+  units' groups only (setting 0 too: it cannot be conditioned away).
+- **The machine role** may attach its unit's volume to its group's machines and end its
+  own machine, nothing else; one role and template per unit. The metadata service stays
+  at one hop, so the devbox (internal networks only, its proxy refusing 169.254/16)
+  cannot use it.
 - **Reclaim**: AWS ends the machine; the size is still 1, so the group starts another of
   whatever type has capacity, which takes the volume and serves again, with no caller
   needed to wake it. Runs waiting there move to another worker meanwhile (`remote`, 11 Dec).
-- **Updates**: the revision is in the launch template; each new machine builds it.
-  `spot.sh` sets it and, for a running machine, rebuilds in place as today.
+- **Updates**: `spot.sh image` makes the revision's image and points the template at it;
+  the next machine uses it.
 
 ### Costs and what is lost
 
-The same disk as today (the unit's volume replaces the root it was); a machine's own root,
-about 10 GiB, exists only while it runs. Spot prices as above: the group takes the
-cheapest type with capacity, from $0.10/h; when only a 16-core type is left, up to about
-$0.23/h. The snapshots for the move, kept a week as the way back: a few dollars once. No
-S3, no images of our own.
+The same disk as today (the unit's volume, its size); a machine's own root, 16 GiB, only
+while it runs. Spot prices as above: the group takes the cheapest type with capacity,
+from $0.10/h; when only a 16-core type is left, up to about $0.23/h. The images: a few GB
+of snapshot each, the last three kept (under $1 a month). The old instances' disks until
+their week is out: about $20 for the month. No S3.
 
-Lost: speed of a wake. Each wake is a new machine: the stock image boots, builds the
-unit's system (most of it from the NixOS cache) and boots again, against starting a
-stopped machine today. To be measured; if it is too slow, an image of the unit's system
-(the set-aside version's first part) can come later on its own.
+Lost: nothing measured yet. The first start of a new revision's image is the risk; it is
+tried on n8 before n7.
 
 ### Rollout and gate
 
-n8 first (its zone scores 1 for its type today). Stop it, snapshot its root, make the
-volume, apply the group at size 0, point n8's wake at the group, wake it and measure. The
-old instance stays stopped with its root, as the way back, until the new n8 has run a
-week; then deleting it is the owner's call. Then n7.
+n8 first (its zone scores 1 for its type today):
+
+1. `task spot:image`: the image of the current revision (pushed first).
+2. `tofu apply` with n8 `group = true`: its empty volume, role, template and group at
+   size 0. The owner sees the plan and its cost first.
+3. `task spot:migrate -- n8`: on the old n8 (its runs drained, Docker stopped), the new volume
+   attached, formatted and labelled `unit`, the two folders copied, detached; the old
+   instance stopped by the user (so its persistent request cannot restart it: status
+   `instance-stopped-by-user`). The apply in 2 renamed it `n8-old`; it stays declared
+   (`instance = true`) until its week is out, then `instance = false` removes it.
+4. Wake n8 through the group; measure wake to serving; watch a day.
+
+The old instance and its disk stay, stopped, as the way back, for a week; then deleting
+them is the owner's call. Then n7.
 
 Gate, after a week: a reclaimed unit serves again within 10 minutes without a wake; wake to
-serving measured, under 6 minutes; no run lost to anything but a reclaim.
+serving under 5 minutes; no run lost to anything but a reclaim; no launch loop.
 
 ### Set aside
 
-- **Any zone** (the first version of this step): needs a machine to bring nothing with it,
-  so an image per commit, the devbox's store as an S3 binary cache, and identity in
-  Parameter Store; a cold first build after every move. The data shows one zone is enough.
+- **Any zone** (the first version of this step): a volume cannot leave its zone, so a
+  machine would bring nothing with it: the devbox's store as an S3 binary cache, identity
+  in Parameter Store, and a cold devbox after every move. The data shows one zone is enough.
+- **A machine that builds its system at boot** (this step's first revision): 5 to 9 minutes
+  a wake, GitHub and the NixOS cache needed at every wake, and a failed build that the
+  group would replace forever. The image per revision costs one command per update.
+- **Decrementing the group on AWS's warning** (`remote` would wake it again on demand):
+  no unattended replacement, so no loop to guard; set aside for the unit that comes back
+  by itself, with every way down ending in a decrement instead.
 - **Several stopped machines of different types per unit, the root volume moved between
   them**: keeps today's quick start, but tries one type at a time, keeps a spot request
   per shell, and moves a root volume by hand; unusual enough to be a maintenance cost.

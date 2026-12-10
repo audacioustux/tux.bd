@@ -113,7 +113,7 @@ resource "tls_private_key" "devbox" {
 # with it the built devbox and the projects' caches, outlive each stop. The
 # unit stops itself when idle (idle.sh); `remote` starts it (place.sh).
 resource "aws_instance" "unit" {
-  for_each                    = var.units
+  for_each                    = local.instances
   ami                         = data.aws_ami.nixos.id
   instance_type               = var.type
   subnet_id                   = data.aws_subnet.unit[each.key].id
@@ -151,7 +151,8 @@ resource "aws_instance" "unit" {
     host_key     = tls_private_key.devbox[each.key].private_key_openssh
   })
 
-  tags = { Name = each.key }
+  # A unit moved to its group (group.tf) keeps this, stopped, as the way back.
+  tags = { Name = each.value.group ? "${each.key}-old" : each.key }
 
   # A newer stock image or commit is for new units only (README.md, Updates). A
   # stopped unit has no public address to read back, which must not replace it.
@@ -167,7 +168,7 @@ resource "aws_iam_service_linked_role" "alarms" {
 }
 
 resource "aws_cloudwatch_metric_alarm" "unwell" {
-  for_each            = var.units
+  for_each            = local.instances
   alarm_name          = "spot-${each.key}-unwell"
   alarm_description   = "Stop ${each.key}: it has failed its status checks for 15 minutes"
   namespace           = "AWS/EC2"
@@ -184,7 +185,7 @@ resource "aws_cloudwatch_metric_alarm" "unwell" {
 }
 
 resource "aws_cloudwatch_metric_alarm" "idle" {
-  for_each            = var.units
+  for_each            = local.instances
   alarm_name          = "spot-${each.key}-idle"
   alarm_description   = "Stop ${each.key}: next to no processor use for 45 minutes, which idle.sh should have stopped at 17"
   namespace           = "AWS/EC2"
@@ -205,12 +206,18 @@ resource "aws_iam_user" "wake" {
   name = "spot-wake"
 }
 
+# It may start the units that are their own machine, and set the size of those
+# that are a group's (and read how that went); 0 too, which cannot be ruled out.
 resource "aws_iam_user_policy" "wake" {
   name = "start-the-units"
   user = aws_iam_user.wake.name
   policy = jsonencode({
-    Version   = "2012-10-17"
-    Statement = [{ Effect = "Allow", Action = "ec2:StartInstances", Resource = [for u in aws_instance.unit : u.arn] }]
+    Version = "2012-10-17"
+    Statement = concat(
+      [for arns in [[for k, u in aws_instance.unit : u.arn if !var.units[k].group]] : { Effect = "Allow", Action = "ec2:StartInstances", Resource = arns } if length(arns) > 0],
+      [for g in aws_autoscaling_group.unit : { Effect = "Allow", Action = "autoscaling:SetDesiredCapacity", Resource = g.arn }],
+      [for read in [["autoscaling:DescribeScalingActivities", "autoscaling:DescribeAutoScalingGroups"]] : { Effect = "Allow", Action = read, Resource = "*" } if length(local.groups) > 0],
+    )
   })
 }
 

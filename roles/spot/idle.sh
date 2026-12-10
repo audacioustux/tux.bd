@@ -63,4 +63,7 @@ if [ -d "${slots%/*}" ]; then
   fi
 fi
 echo "nothing has run or waited for $((idle / 60)) minutes: stopping"
+# A group's machine ends instead, lowering the group's size (group.nix): one that
+# powered off would be replaced.
+[ -z "${SPOT_GROUP:-}" ] || exec spot-end
 systemctl poweroff
