@@ -137,7 +137,9 @@ to 3 a type, 9 for them together, 2026-12-11).
   spot:image`, `task spot:apply` (its empty volume and group; the old machine
   renamed `NAME-old`), `task spot:migrate -- NAME` (drains the old machine, copies
   Docker's data and its identity to the volume, stops the old machine by hand so
-  its spot request cannot start it again), `task spot:place`. The old machine
+  its spot request cannot start it again), `task spot:place`. A migrate cut short
+  is run again: it makes the copy anew, and never touches a volume that has
+  served as the unit (the guest marks it). The old machine
   stays, stopped, as the way back; `instance = false` removes it later.
 
 ## To see once, after the first apply

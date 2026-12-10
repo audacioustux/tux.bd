@@ -128,15 +128,19 @@ UNIT
 # by spot.sh place. The key in wake.env may set the units' groups' size and read
 # how that went, nothing else. AWS tries each type the group allows; a launch
 # it could not make shows as a failed activity, and ends this non-zero, so that
-# \`remote\` stops waiting for the unit.
+# \`remote\` stops waiting for the unit. The group keeps trying: a machine that
+# comes later takes what then waits, or rests after 17 idle minutes.
 set -a
 . "\${0%/*}/../wake.env"
 asg() { aws autoscaling "\$@" --region $region --output text; }
 before=\$(asg describe-scaling-activities --auto-scaling-group-name $(unit group) --max-items 1 --query 'Activities[0].ActivityId')
-asg set-desired-capacity --auto-scaling-group-name $(unit group) --desired-capacity 1 || exit
 tries=0
 while [ "\$tries" -lt 30 ]; do
-  [ "\$(asg describe-auto-scaling-groups --auto-scaling-group-names $(unit group) --query 'length(AutoScalingGroups[0].Instances)')" = 0 ] || exit 0
+  # Again each time: a machine ending as this began lowers the size after it.
+  asg set-desired-capacity --auto-scaling-group-name $(unit group) --desired-capacity 1 || exit
+  n=\$(asg describe-auto-scaling-groups --auto-scaling-group-names $(unit group) \\
+    --query "length(AutoScalingGroups[0].Instances[?LifecycleState=='InService' || starts_with(LifecycleState, 'Pending')])") || n=
+  case \$n in [1-9]*) exit 0 ;; esac
   # shellcheck disable=SC2046 # two words: its id and how it went
   set -- \$(asg describe-scaling-activities --auto-scaling-group-name $(unit group) --max-items 1 --query 'Activities[0].[ActivityId,StatusCode]')
   if [ "\${1:-}" != "\$before" ] && [ "\${2:-}" = Failed ]; then
@@ -146,6 +150,7 @@ while [ "\$tries" -lt 30 ]; do
   tries=\$((tries + 1))
   sleep 10
 done
+# Still trying after five minutes: \`remote\` waits for it as for any start.
 WAKE
     else
       put "$remote/wake/$name" 755 <<WAKE
@@ -206,15 +211,23 @@ image() {
   rev=$(git -C "$here" rev-parse origin/main)
   git -C "$here" cat-file -e "$rev:roles/spot/group.nix" 2>/dev/null || die "origin/main has no roles/spot/group.nix: push first"
   name=tux-unit-$(echo "$rev" | cut -c1-12)
-  have=$(aws ec2 describe-images --owners self --filters "Name=name,Values=$name" --query 'Images[0].ImageId' --output text)
-  [ "$have" = None ] || { echo "$name: $have, made already"; return 0; }
+  # shellcheck disable=SC2046 # two words: its id and state
+  set -- $(aws ec2 describe-images --owners self --filters "Name=name,Values=$name" --query 'Images[0].[ImageId, State]' --output text)
+  case ${2:-} in
+  '') ;;
+  available) echo "$name: $1, made already"; return 0 ;;
+  pending) die "$name: $1 is being made still; task spot:image again when it is available" ;;
+  *) die "$name: $1 is $2; deregister it (and its snapshot) before making it again" ;;
+  esac
   # shellcheck disable=SC2016 # JMESPath, not the shell
   stock=$(aws ec2 describe-images --owners 427812963091 --filters 'Name=name,Values=nixos/26.05*' 'Name=architecture,Values=arm64' \
     --query 'sort_by(Images, &CreationDate)[-1].ImageId' --output text)
   root=$(aws ec2 describe-images --image-ids "$stock" --query 'Images[0].RootDeviceName' --output text)
   group=$(aws ec2 describe-security-groups --filters Name=group-name,Values=spot-unit --query 'SecurityGroups[0].GroupId' --output text)
   data=$(mktemp)
-  trap 'rm -f "$data"' EXIT
+  builder= # ended with this script, however it ends, unless kept on purpose
+  trap 'rm -f "$data"; [ -z "$builder" ] || aws ec2 terminate-instances --instance-ids "$builder" --output text >/dev/null' EXIT
+  trap 'exit 130' INT TERM HUP
   sed "s/@revision@/$rev/g" "$here/image-data.sh" > "$data"
   id=
   for type in m8g.large m7g.large c8g.large c7g.large; do
@@ -225,6 +238,7 @@ image() {
       --query 'Instances[0].InstanceId' --output text) && break
   done
   [ -n "$id" ] || die "no machine to build the image on"
+  builder=$id
   echo "$name: building on $id ($type); about ten minutes"
   state=
   for _ in $(seq 240); do
@@ -233,24 +247,35 @@ image() {
     sleep 15
   done
   said=$(aws ec2 get-console-output --instance-id "$id" --latest --query Output --output text | grep -ao 'unit-image: [a-z]* *[0-9a-f]*' | tail -n 1) || said=
-  if [ "$state" != stopped ] || [ "$said" != "unit-image: built $rev" ]; then
-    aws ec2 terminate-instances --instance-ids "$id" --output text >/dev/null
+  [ "$state" = stopped ] && [ "$said" = "unit-image: built $rev" ] ||
     die "$name: not made (${said:-no word from $id}; $state); its machine is ended"
-  fi
+
   ami=$(aws ec2 create-image --instance-id "$id" --name "$name" --description "tux.bd roles/spot unit-group at $rev" \
     --tag-specifications "ResourceType=image,Tags=[{Key=tux.bd,Value=roles/spot},{Key=revision,Value=$rev}]" \
     "ResourceType=snapshot,Tags=[{Key=tux.bd,Value=roles/spot},{Key=Name,Value=$name}]" --query ImageId --output text)
   for _ in $(seq 120); do
-    [ "$(aws ec2 describe-images --image-ids "$ami" --query 'Images[0].State' --output text)" != available ] || break
+    state=$(aws ec2 describe-images --image-ids "$ami" --query 'Images[0].State' --output text)
+    [ "$state" = pending ] || break
     sleep 15
   done
-  aws ec2 terminate-instances --instance-ids "$id" --output text >/dev/null
+  if [ "$state" != available ]; then
+    builder= # its disk is the image's source: kept, stopped
+    die "$name: $ami is $state after half an hour; its machine $id is kept, stopped, until it is available"
+  fi
   echo "$name: $ami"
-  # The newest three are kept; an older one goes with its snapshot.
+  # The newest three are kept, and any a unit's template starts; an older one
+  # goes with its snapshot.
+  used=
+  for template in $(aws ec2 describe-launch-templates --filters 'Name=launch-template-name,Values=spot-*' --query 'LaunchTemplates[].LaunchTemplateId' --output text); do
+    # shellcheck disable=SC2016 # AWS's name for a version, not the shell's
+    used="$used $(aws ec2 describe-launch-template-versions --launch-template-id "$template" --versions '$Latest' '$Default' \
+      --query 'LaunchTemplateVersions[].LaunchTemplateData.ImageId' --output text | tr '\t\n' '  ')"
+  done
   # shellcheck disable=SC2016 # JMESPath, not the shell
   aws ec2 describe-images --owners self --filters 'Name=name,Values=tux-unit-*' 'Name=tag:tux.bd,Values=roles/spot' \
     --query 'sort_by(Images, &CreationDate)[:-3].[ImageId, BlockDeviceMappings[0].Ebs.SnapshotId]' --output text |
     while read -r old snapshot; do
+      case " $used " in *" $old "*) continue ;; esac
       aws ec2 deregister-image --image-id "$old" && aws ec2 delete-snapshot --snapshot-id "$snapshot" && echo "removed $old, older than the newest three"
     done
   echo "next: task spot:apply, so that the groups' templates start it"
@@ -268,8 +293,8 @@ migrate() {
   volume=$(echo "$out" | jq -r --arg n "$name" '.units.value[$n].volume // empty')
   old=$(echo "$out" | jq -r --arg n "$name" '.units.value[$n].old // empty')
   [ -n "$volume" ] && [ -n "$old" ] || die "$name is not being moved: set group = true for it (instance stays true), and apply"
-  [ "$(aws ec2 describe-volumes --volume-ids "$volume" --query 'Volumes[0].State' --output text)" = available ] ||
-    die "$volume is attached somewhere: is $name's group serving already?"
+  on=$(aws ec2 describe-volumes --volume-ids "$volume" --query 'Volumes[0].Attachments[0].InstanceId' --output text)
+  [ "$on" = None ] || [ "$on" = "$old" ] || die "$volume is on $on: $name's group serves already"
   if [ "$(aws ec2 describe-instances --instance-ids "$old" --query 'Reservations[0].Instances[0].State.Name' --output text)" != running ]; then
     aws ec2 start-instances --instance-ids "$old" --output text >/dev/null
     aws ec2 wait instance-running --instance-ids "$old"
@@ -277,7 +302,9 @@ migrate() {
   for _ in $(seq 30); do admin "$old" true 2>/dev/null && break; sleep 10; done
   echo "$name: draining its old machine; what runs there ends as it would"
   admin "$old" bash -s <<'DRAIN'
-set -eu
+set -euo pipefail
+systemctl stop idle.timer idle.service # it would power the machine off mid-copy
+jq() { nix shell nixpkgs#jq --command jq "$@"; } # not on the host's own path
 node=$(cat /var/lib/spot/node)
 home=/var/lib/docker/volumes/${node}_home/_data
 slots=$home/.config/remote/slots
@@ -287,28 +314,47 @@ if [ -d "${slots%/*}" ] && [ ! -s /var/lib/spot/held ]; then
   echo "$was" > /var/lib/spot/held
 fi
 [ ! -d "${slots%/*}" ] || echo 0 > "$slots"
-devbox=$(docker ps --quiet --filter "label=com.docker.compose.project=$node" --filter label=com.docker.compose.service=devbox | head -n 1)
-while [ -n "$devbox" ]; do
-  n=$(docker exec --env HOME=/home/vscode --env SSH_ORIGINAL_COMMAND=room "$devbox" remote-serve | jq '.running + .waiting') || n=0
-  [ "$n" != 0 ] || break
-  echo "  $n running or waiting"
+# Until nothing runs or waits there; a devbox that cannot say for five minutes is
+# taken as drained (what still runs ends with 69, for `remote --again`).
+mute=0
+while [ "$mute" -lt 10 ]; do
+  devbox=$(docker ps --quiet --filter "label=com.docker.compose.project=$node" --filter label=com.docker.compose.service=devbox)
+  [ -n "$devbox" ] || break
+  n=$(docker exec --env HOME=/home/vscode --env SSH_ORIGINAL_COMMAND=room "${devbox%%$'\n'*}" remote-serve | jq -e '.running + .waiting') || n=
+  case $n in
+  0) break ;;
+  '' | *[!0-9]*) mute=$((mute + 1)) ;;
+  *) mute=0; echo "  $n running or waiting" ;;
+  esac
   sleep 30
 done
 systemctl stop guest.service docker.socket docker.service
 DRAIN
-  aws ec2 attach-volume --volume-id "$volume" --instance-id "$old" --device /dev/sdf --output text >/dev/null
-  aws ec2 wait volume-in-use --volume-ids "$volume"
+  if [ "$on" = None ]; then
+    aws ec2 attach-volume --volume-id "$volume" --instance-id "$old" --device /dev/sdf --output text >/dev/null
+    aws ec2 wait volume-in-use --volume-ids "$volume"
+  fi
   echo "$name: copying Docker's data and its identity to $volume"
+  # Made anew at each try: a copy from a try cut short is not trusted, and one
+  # that has served as the unit (group.nix marks it) is never touched.
   admin "$old" bash -s "$volume" <<'COPY'
-set -eu
+set -euo pipefail
 device=/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_${1/-/}
 for _ in $(seq 60); do [ -e "$device" ] && break; sleep 2; done
-[ -n "$(blkid --output value --match-tag TYPE "$device" || true)" ] || mkfs.ext4 -q -L unit "$device"
-[ "$(blkid --output value --match-tag LABEL "$device")" = unit ] || { echo "$1 has a file system not labelled unit: left alone" >&2; exit 1; }
 mkdir -p /mnt/unit
+! mountpoint -q /mnt/unit || umount /mnt/unit
+if [ -n "$(blkid --output value --match-tag TYPE "$device" || true)" ]; then
+  [ "$(blkid --output value --match-tag LABEL "$device" || true)" = unit ] || { echo "$1 has a file system not labelled unit: left alone" >&2; exit 1; }
+  mount -o ro "$device" /mnt/unit
+  served=$([ ! -e /mnt/unit/served ] || echo yes)
+  umount /mnt/unit
+  [ -z "$served" ] || { echo "$1 has served as the unit: left alone" >&2; exit 1; }
+  echo "  $1 holds a copy from an earlier try: copying anew"
+fi
+mkfs.ext4 -q -F -L unit "$device"
 mount "$device" /mnt/unit
-nix shell nixpkgs#rsync --command rsync -aHAX --numeric-ids --info=progress2 /var/lib/docker/ /mnt/unit/docker/
-nix shell nixpkgs#rsync --command rsync -aHAX --numeric-ids /var/lib/spot/ /mnt/unit/spot/
+nix shell nixpkgs#rsync --command rsync -aHAXS --numeric-ids --info=progress2 /var/lib/docker/ /mnt/unit/docker/
+nix shell nixpkgs#rsync --command rsync -aHAXS --numeric-ids /var/lib/spot/ /mnt/unit/spot/
 sync
 umount /mnt/unit
 COPY

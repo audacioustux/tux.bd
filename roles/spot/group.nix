@@ -36,7 +36,7 @@ in
   fileSystems."/unit" = {
     device = "/dev/disk/by-label/unit";
     fsType = "ext4";
-    options = [ "nofail" "_netdev" "x-systemd.requires=unit-volume.service" "x-systemd.after=unit-volume.service" "x-systemd.device-timeout=5min" ];
+    options = [ "nofail" "_netdev" "x-systemd.requires=unit-volume.service" "x-systemd.after=unit-volume.service" "x-systemd.device-timeout=20min" ]; # beyond the service's own bound
   };
   fileSystems."/var/lib/docker" = { device = "/unit/docker"; fsType = "none"; options = [ "bind" "nofail" ]; depends = [ "/unit" ]; };
   fileSystems."/var/lib/spot" = { device = "/unit/spot"; fsType = "none"; options = [ "bind" "nofail" ]; depends = [ "/unit" ]; };
@@ -46,6 +46,8 @@ in
   systemd.services.docker.unitConfig = needs [ "/var/lib/docker" ];
   systemd.sockets.docker.unitConfig.RequiresMountsFor = "/var/lib/docker";
   systemd.services.guest.unitConfig = needs [ "/var/lib/docker" "/var/lib/spot" ];
+  # The volume has served as the unit: spot.sh migrate never copies over it again.
+  systemd.services.guest.serviceConfig.ExecStartPre = "${pkgs.coreutils}/bin/touch /unit/served";
   systemd.services.reclaim.unitConfig = needs [ "/var/lib/docker" "/var/lib/spot" ];
   systemd.services.idle = {
     unitConfig = needs [ "/var/lib/docker" "/var/lib/spot" ];

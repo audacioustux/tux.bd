@@ -25,6 +25,10 @@ data "aws_ami" "unit" {
     name   = "tag:tux.bd"
     values = ["roles/spot"]
   }
+  filter {
+    name   = "state"
+    values = ["available"]
+  }
 }
 
 # The unit: Docker's data and its identity, on a file system labelled `unit`
@@ -189,8 +193,15 @@ resource "aws_autoscaling_policy" "rest" {
   autoscaling_group_name = aws_autoscaling_group.unit[each.key].name
   policy_type            = "StepScaling"
   adjustment_type        = "ExactCapacity"
+  # AWS takes no step without a bound: below the threshold (idle) and at or above
+  # it (unwell), both to 0.
   step_adjustment {
-    scaling_adjustment = 0
+    scaling_adjustment          = 0
+    metric_interval_upper_bound = 0
+  }
+  step_adjustment {
+    scaling_adjustment          = 0
+    metric_interval_lower_bound = 0
   }
 }
 
