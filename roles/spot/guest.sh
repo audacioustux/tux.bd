@@ -68,6 +68,7 @@ export GUEST_TAKEN
 "$CHECK" || { sleep 30 && "$CHECK"; } # once more, for a passing hiccup on the way out
 docker compose up --detach cloudflared
 
-# What this build replaced; the build cache stays, so the next build is quick.
+# What this build replaced. The build cache stays, so the next build is quick,
+# but only its newest 4 GB: a month of it filled n8's disk (11 GB, 2026-12-10).
 docker image prune --force
-docker builder prune --force --filter until=720h
+docker builder prune --force --max-used-space 4GB
