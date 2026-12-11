@@ -246,7 +246,18 @@ image() {
     [ "$state" != stopped ] || break
     sleep 15
   done
-  said=$(aws ec2 get-console-output --instance-id "$id" --latest --query Output --output text | grep -ao 'unit-image: [a-z]* *[0-9a-f]*' | tail -n 1) || said=
+  # What it said on its console: AWS posts that a few minutes after it stops
+  # (--latest serves only a running machine).
+  console=$(mktemp)
+  said=
+  for _ in $(seq 20); do
+    aws ec2 get-console-output --instance-id "$id" --query Output --output text > "$console" 2>/dev/null || true
+    said=$(grep -ao 'unit-image: [a-z]* *[0-9a-f]*' "$console" | tail -n 1) || said=
+    [ -z "$said" ] || break
+    sleep 15
+  done
+  [ -n "$said" ] || { echo "the end of its console:" >&2; tail -n 25 "$console" | tr -d '\r' >&2; }
+  rm -f "$console"
   [ "$state" = stopped ] && [ "$said" = "unit-image: built $rev" ] ||
     die "$name: not made (${said:-no word from $id}; $state); its machine is ended"
 
@@ -282,10 +293,12 @@ image() {
 }
 
 # Moves a unit onto its group (../../docs/plan-stable-spot.md, step 2), after the
-# apply that made its volume, empty. On its old machine: runs drained (held as
-# idle.sh holds it), Docker stopped, Docker's data and the unit's identity copied
-# to the volume, labelled `unit`. Then the old machine is stopped by the user, so
-# its persistent request cannot restart it, with the same tunnel, beside the new.
+# apply that made its volume, empty. Its old machine, if it runs, is drained (held
+# as idle.sh holds it) and stopped by the user, so that its persistent request
+# cannot start it again. Its disk is then copied by a snapshot, never touched:
+# the old machine stays the way back, and its type need not have capacity. A
+# small machine in the unit's zone copies Docker's data and the unit's identity
+# from the snapshot's volume to the unit's, labelled `unit`, and is ended.
 migrate() {
   name=$1
   [ -n "$name" ] || die "which unit? such as n8"
@@ -294,16 +307,13 @@ migrate() {
   old=$(echo "$out" | jq -r --arg n "$name" '.units.value[$n].old // empty')
   [ -n "$volume" ] && [ -n "$old" ] || die "$name is not being moved: set group = true for it (instance stays true), and apply"
   on=$(aws ec2 describe-volumes --volume-ids "$volume" --query 'Volumes[0].Attachments[0].InstanceId' --output text)
-  [ "$on" = None ] || [ "$on" = "$old" ] || die "$volume is on $on: $name's group serves already"
-  if [ "$(aws ec2 describe-instances --instance-ids "$old" --query 'Reservations[0].Instances[0].State.Name' --output text)" != running ]; then
-    aws ec2 start-instances --instance-ids "$old" --output text >/dev/null
-    aws ec2 wait instance-running --instance-ids "$old"
-  fi
-  for _ in $(seq 30); do admin "$old" true 2>/dev/null && break; sleep 10; done
-  echo "$name: draining its old machine; what runs there ends as it would"
-  admin "$old" bash -s <<'DRAIN'
+  [ "$on" = None ] || die "$volume is on $on: $name's group serves already, or a copy was cut short (end that machine first)"
+  zone=$(aws ec2 describe-volumes --volume-ids "$volume" --query 'Volumes[0].AvailabilityZone' --output text)
+  if [ "$(aws ec2 describe-instances --instance-ids "$old" --query 'Reservations[0].Instances[0].State.Name' --output text)" = running ]; then
+    echo "$name: draining its old machine; what runs there ends as it would"
+    admin "$old" bash -s <<'DRAIN'
 set -euo pipefail
-systemctl stop idle.timer idle.service # it would power the machine off mid-copy
+systemctl stop idle.timer idle.service
 jq() { nix shell nixpkgs#jq --command jq "$@"; } # not on the host's own path
 node=$(cat /var/lib/spot/node)
 home=/var/lib/docker/volumes/${node}_home/_data
@@ -328,43 +338,97 @@ while [ "$mute" -lt 10 ]; do
   esac
   sleep 30
 done
-systemctl stop guest.service docker.socket docker.service
 DRAIN
-  if [ "$on" = None ]; then
-    aws ec2 attach-volume --volume-id "$volume" --instance-id "$old" --device /dev/sdf --output text >/dev/null
-    aws ec2 wait volume-in-use --volume-ids "$volume"
+    aws ec2 stop-instances --instance-ids "$old" --output text >/dev/null
   fi
-  echo "$name: copying Docker's data and its identity to $volume"
+  aws ec2 wait instance-stopped --instance-ids "$old"
+  status=$(aws ec2 describe-spot-instance-requests --filters "Name=instance-id,Values=$old" --query 'SpotInstanceRequests[0].Status.Code' --output text)
+  [ "$status" = instance-stopped-by-user ] || die "$old's spot request says $status, not instance-stopped-by-user: AWS could start it again; stop it by hand (task spot:stop -- $name-old) first"
+
+  # The copy: a snapshot of the old disk, a volume of it, and a machine to copy
+  # with, each ended with this script however it ends.
+  snapshot='' copy='' helper=''
+  trap 'cleanup' EXIT
+  trap 'exit 130' INT TERM HUP
+  disk=$(aws ec2 describe-instances --instance-ids "$old" --query 'Reservations[0].Instances[0].[RootDeviceName, BlockDeviceMappings]' --output json |
+    jq -r '.[0] as $root | .[1][] | select(.DeviceName == $root) | .Ebs.VolumeId')
+  tags="{Key=Name,Value=$name-copy},{Key=tux.bd,Value=roles/spot}"
+  snapshot=$(aws ec2 create-snapshot --volume-id "$disk" --description "$name's old disk, for spot.sh migrate" \
+    --tag-specifications "ResourceType=snapshot,Tags=[$tags]" --query SnapshotId --output text)
+  echo "$name: snapshot $snapshot of its old disk; a first one can take half an hour"
+  for _ in $(seq 360); do
+    state=$(aws ec2 describe-snapshots --snapshot-ids "$snapshot" --query 'Snapshots[0].State' --output text)
+    [ "$state" = pending ] || break
+    sleep 20
+  done
+  [ "$state" = completed ] || die "$snapshot is $state"
+  copy=$(aws ec2 create-volume --snapshot-id "$snapshot" --availability-zone "$zone" --volume-type gp3 \
+    --tag-specifications "ResourceType=volume,Tags=[$tags]" --query VolumeId --output text)
+  aws ec2 wait volume-available --volume-ids "$copy"
+  stock=$(aws ec2 describe-images --owners 427812963091 --filters 'Name=name,Values=nixos/26.05*' 'Name=architecture,Values=arm64' \
+    --query 'sort_by(Images, &CreationDate)[-1].ImageId' --output text)
+  subnet=$(aws ec2 describe-subnets --filters "Name=availability-zone,Values=$zone" Name=default-for-az,Values=true --query 'Subnets[0].SubnetId' --output text)
+  group=$(aws ec2 describe-security-groups --filters Name=group-name,Values=spot-unit --query 'SecurityGroups[0].GroupId' --output text)
+  for type in m8g.large m7g.large c8g.large c7g.large; do
+    helper=$(aws ec2 run-instances --image-id "$stock" --instance-type "$type" --subnet-id "$subnet" --security-group-ids "$group" \
+      --key-name spot-admin --metadata-options HttpTokens=required,HttpPutResponseHopLimit=1 --instance-initiated-shutdown-behavior terminate \
+      --tag-specifications "ResourceType=instance,Tags=[$tags]" --query 'Instances[0].InstanceId' --output text) && break
+  done
+  [ -n "$helper" ] || die "no machine to copy with in $zone"
+  echo "$name: copying on $helper ($type, on demand, a few cents)"
+  aws ec2 wait instance-running --instance-ids "$helper"
+  aws ec2 attach-volume --volume-id "$copy" --instance-id "$helper" --device /dev/sdg --output text >/dev/null
+  aws ec2 attach-volume --volume-id "$volume" --instance-id "$helper" --device /dev/sdf --output text >/dev/null
+  aws ec2 wait volume-in-use --volume-ids "$copy" "$volume"
+  for _ in $(seq 30); do admin "$helper" true 2>/dev/null && break; sleep 10; done
   # Made anew at each try: a copy from a try cut short is not trusted, and one
   # that has served as the unit (group.nix marks it) is never touched.
-  admin "$old" bash -s "$volume" <<'COPY'
+  admin "$helper" bash -s "$volume" "$copy" <<'COPY'
 set -euo pipefail
-device=/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_${1/-/}
-for _ in $(seq 60); do [ -e "$device" ] && break; sleep 2; done
-mkdir -p /mnt/unit
-! mountpoint -q /mnt/unit || umount /mnt/unit
-if [ -n "$(blkid --output value --match-tag TYPE "$device" || true)" ]; then
-  [ "$(blkid --output value --match-tag LABEL "$device" || true)" = unit ] || { echo "$1 has a file system not labelled unit: left alone" >&2; exit 1; }
-  mount -o ro "$device" /mnt/unit
+export NIX_CONFIG='experimental-features = nix-command flakes' # the stock image has neither
+id() { echo "/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_${1/-/}"; }
+unit=$(id "$1") old=$(id "$2")
+for _ in $(seq 60); do [ -e "$unit" ] && [ -e "$old" ] && break; sleep 2; done
+udevadm settle
+# The old disk's root: the file system labelled nixos on it.
+root=
+for part in "$old" "$old"-part*; do
+  if [ -e "$part" ] && [ "$(blkid --output value --match-tag LABEL "$part" || true)" = nixos ]; then root=$part; fi
+done
+[ -n "$root" ] || { echo "no file system labelled nixos on $2" >&2; exit 1; }
+mkdir -p /mnt/old /mnt/unit
+mount -o ro "$root" /mnt/old
+[ -d /mnt/old/var/lib/docker ] && [ -s /mnt/old/var/lib/spot/node ] || { echo "$2 holds no unit" >&2; exit 1; }
+if [ -n "$(blkid --output value --match-tag TYPE "$unit" || true)" ]; then
+  [ "$(blkid --output value --match-tag LABEL "$unit" || true)" = unit ] || { echo "$1 has a file system not labelled unit: left alone" >&2; exit 1; }
+  mount -o ro "$unit" /mnt/unit
   served=$([ ! -e /mnt/unit/served ] || echo yes)
   umount /mnt/unit
   [ -z "$served" ] || { echo "$1 has served as the unit: left alone" >&2; exit 1; }
   echo "  $1 holds a copy from an earlier try: copying anew"
 fi
-mkfs.ext4 -q -F -L unit "$device"
-mount "$device" /mnt/unit
-nix shell nixpkgs#rsync --command rsync -aHAXS --numeric-ids --info=progress2 /var/lib/docker/ /mnt/unit/docker/
-nix shell nixpkgs#rsync --command rsync -aHAXS --numeric-ids /var/lib/spot/ /mnt/unit/spot/
+mkfs.ext4 -q -F -L unit "$unit"
+mount "$unit" /mnt/unit
+nix shell nixpkgs#rsync --command rsync -aHAXS --numeric-ids --info=progress2 /mnt/old/var/lib/docker/ /mnt/unit/docker/
+nix shell nixpkgs#rsync --command rsync -aHAXS --numeric-ids /mnt/old/var/lib/spot/ /mnt/unit/spot/
 sync
-umount /mnt/unit
+umount /mnt/unit /mnt/old
 COPY
   aws ec2 detach-volume --volume-id "$volume" --output text >/dev/null
   aws ec2 wait volume-available --volume-ids "$volume"
-  aws ec2 stop-instances --instance-ids "$old" --output text >/dev/null
-  aws ec2 wait instance-stopped --instance-ids "$old"
-  status=$(aws ec2 describe-spot-instance-requests --filters "Name=instance-id,Values=$old" --query 'SpotInstanceRequests[0].Status.Code' --output text)
-  [ "$status" = instance-stopped-by-user ] || echo "note: $old's spot request says $status, not instance-stopped-by-user: AWS could start it again" >&2
   echo "$name: moved to $volume; its old machine $old is stopped, the way back. Next: task spot:place, then a run (or task spot:start -- $name) wakes it"
+}
+
+# What migrate made for the copy: ended, whether the copy went well or not.
+cleanup() {
+  [ -z "${helper:-}" ] || {
+    aws ec2 terminate-instances --instance-ids "$helper" --output text >/dev/null
+    aws ec2 wait instance-terminated --instance-ids "$helper"
+  }
+  [ -z "${copy:-}" ] || {
+    aws ec2 wait volume-available --volume-ids "$copy" && aws ec2 delete-volume --volume-id "$copy"
+  }
+  [ -z "${snapshot:-}" ] || aws ec2 delete-snapshot --snapshot-id "$snapshot"
 }
 
 setup() {

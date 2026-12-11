@@ -135,9 +135,11 @@ to 3 a type, 9 for them together, 2026-12-11).
   nothing else; the devbox cannot reach the metadata service.
 - **Moving a unit** onto its group: `group = true` (keeping `instance`), `task
   spot:image`, `task spot:apply` (its empty volume and group; the old machine
-  renamed `NAME-old`), `task spot:migrate -- NAME` (drains the old machine, copies
-  Docker's data and its identity to the volume, stops the old machine by hand so
-  its spot request cannot start it again), `task spot:place`. A migrate cut short
+  renamed `NAME-old`), `task spot:migrate -- NAME` (drains the old machine if it
+  runs and stops it by hand, so its spot request cannot start it again; then a
+  small machine in its zone copies Docker's data and its identity from a snapshot
+  of its disk to the volume, so the old machine is never touched and its type
+  needs no capacity), `task spot:place`. A migrate cut short
   is run again: it makes the copy anew, and never touches a volume that has
   served as the unit (the guest marks it). The old machine
   stays, stopped, as the way back; `instance = false` removes it later.

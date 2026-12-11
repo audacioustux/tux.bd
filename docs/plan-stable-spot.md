@@ -143,10 +143,12 @@ n8 first (its zone scores 1 for its type today):
 1. `task spot:image`: the image of the current revision (pushed first).
 2. `tofu apply` with n8 `group = true`: its empty volume, role, template and group at
    size 0. The owner sees the plan and its cost first.
-3. `task spot:migrate -- n8`: on the old n8 (its runs drained, Docker stopped), the new volume
-   attached, formatted and labelled `unit`, the two folders copied, detached; the old
-   instance stopped by the user (so its persistent request cannot restart it: status
-   `instance-stopped-by-user`). The apply in 2 renamed it `n8-old`; it stays declared
+3. `task spot:migrate -- n8`: the old n8, if it runs, drained and stopped by the user (so
+   its persistent request cannot restart it: status `instance-stopped-by-user`); a
+   snapshot of its disk, and a small on-demand machine in its zone that formats the new
+   volume, labels it `unit` and copies the two folders from the snapshot's volume; the
+   snapshot, its volume and the machine ended. The old disk is never touched, and its
+   type needs no capacity (on 2026-12-11 it had none). The apply in 2 renamed it `n8-old`; it stays declared
    (`instance = true`) until its week is out, then `instance = false` removes it.
 4. Wake n8 through the group; measure wake to serving; watch a day.
 
