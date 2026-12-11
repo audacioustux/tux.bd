@@ -26,7 +26,9 @@ variable "units" {
     # Room for its project's Rust builds beside the gates that need 18 GiB free (2026-12-08).
     n7 = { zone = "ap-south-1b", tunnel = "ssh-8", disk = 120 }
     # Room for several projects' trees and shells at once (it filled at 64, 2026-12-08).
-    n8 = { zone = "ap-south-1c", tunnel = "ssh-9", disk = 100 }
+    # A group's machine since 2026-12-11: m8g.2xlarge alone had no spot capacity in
+    # 1c; its old instance (n8-old) stays, stopped, as the way back for a week.
+    n8 = { zone = "ap-south-1c", tunnel = "ssh-9", disk = 100, group = true }
   }
   validation {
     condition     = alltrue([for u in values(var.units) : u.group || u.instance])

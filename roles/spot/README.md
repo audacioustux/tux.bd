@@ -141,7 +141,12 @@ to 3 a type, 9 for them together, 2026-12-11).
   of its disk to the volume, so the old machine is never touched and its type
   needs no capacity), `task spot:place`. A migrate cut short
   is run again: it makes the copy anew, and never touches a volume that has
-  served as the unit (the guest marks it). The old machine
+  served as the unit (the guest marks it).
+- **Moving back**, while the old machine is kept: `task spot:stop -- NAME`
+  (size 0), `./spot.sh state rm 'aws_ebs_volume.unit["NAME"]'` (no plan
+  destroys the volume; it stays in AWS until removed by hand), `group = false`,
+  `task spot:apply` (the group goes; the old machine is `NAME` again), `task
+  spot:place`. The old machine has the unit as it was at the move. The old machine
   stays, stopped, as the way back; `instance = false` removes it later.
 
 ## To see once, after the first apply
