@@ -92,12 +92,12 @@ MiniMax review it before anything is applied.
 - **One Auto Scaling group per unit**: minimum 0, maximum 1, the unit's zone only, a
   launch template of the image with an explicit 16 GiB root, the metadata service as
   the account's (tokens, one hop), shutdown = terminate, and a mixed-instances policy by
-  attributes: Graviton (CPU maker AWS), 8 to 16 cores, 32 to 64 GiB, current generation,
-  not burstable, no accelerators, spot price at most 50% over the cheapest match.
+  attributes: Graviton (CPU maker AWS), 8 cores, 32 to 64 GiB, current generation,
+  not burstable, no accelerators, spot price at most 20% over the cheapest match (the
+  owner's bound, 2026-12-11: about +12% expected, on the deeper pools).
   Allocation `price-capacity-optimized`. Capacity rebalancing off: it starts the
   replacement while the old machine still holds the volume, and the reclaim watcher
-  (step 1) already uses the two-minute warning. The quota: a 16-core type takes 16 spot
-  vCPUs, not 8.
+  (step 1) already uses the two-minute warning.
 - **Boot order** (`group.nix`): `unit-volume.service` reads the volume's id from user data
   (`volume=vol-...`, no secrets), attaches it (retrying through `VolumeInUse` for ten
   minutes, as a reclaimed machine releases it), and waits for its device by id. `/unit`

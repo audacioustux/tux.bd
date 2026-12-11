@@ -154,7 +154,7 @@ resource "aws_autoscaling_group" "unit" {
         instance_requirements {
           vcpu_count {
             min = 8
-            max = 16
+            max = 8 # the size guest.conf is made for; more would cost more for nothing
           }
           memory_mib {
             min = 32768
@@ -166,7 +166,9 @@ resource "aws_autoscaling_group" "unit" {
           accelerator_count {
             max = 0
           }
-          spot_max_price_percentage_over_lowest_price = 50
+          # At most 20% over the cheapest such type's spot price at the time
+          # (2026-12-11: m8g.2xlarge's in 1c, $0.1026/h, so $0.123/h).
+          spot_max_price_percentage_over_lowest_price = 20
         }
       }
     }

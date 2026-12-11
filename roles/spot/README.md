@@ -114,8 +114,8 @@ devbox's images. Later starts take one or two.
 ## Units that are a group's machine
 
 A unit with `group = true` in `units` is not one machine but an Auto Scaling
-group of size 0 or 1 (`group.tf`): any Graviton type of 8 to 16 cores and 32 to
-64 GiB with spot capacity in its zone, so AWS's taking one back costs a few
+group of size 0 or 1 (`group.tf`): any Graviton type of 8 cores and 32 to 64
+GiB, at most 20% over the cheapest, with spot capacity in its zone, so AWS's taking one back costs a few
 minutes instead of the hours one type alone can be short (placement scores of 1
 to 3 a type, 9 for them together, 2026-12-11).
 
