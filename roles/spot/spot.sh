@@ -246,17 +246,20 @@ image() {
     [ "$state" != stopped ] || break
     sleep 15
   done
-  # What it said on its console: AWS posts that a few minutes after it stops
-  # (--latest serves only a running machine).
+  # What it said on its console: AWS posts that some minutes after it stops
+  # (more than five, 2026-12-11).
   console=$(mktemp)
   said=
-  for _ in $(seq 20); do
+  for _ in $(seq 60); do
     aws ec2 get-console-output --instance-id "$id" --query Output --output text > "$console" 2>/dev/null || true
     said=$(grep -ao 'unit-image: [a-z]* *[0-9a-f]*' "$console" | tail -n 1) || said=
     [ -z "$said" ] || break
-    sleep 15
+    sleep 20
   done
-  [ -n "$said" ] || { echo "the end of its console:" >&2; tail -n 25 "$console" | tr -d '\r' >&2; }
+  if [ "$said" != "unit-image: built $rev" ]; then
+    echo "what it said:" >&2
+    { grep -a 'unit-image' "$console" || tail -n 25 "$console"; } | tr -d '\r' >&2
+  fi
   rm -f "$console"
   [ "$state" = stopped ] && [ "$said" = "unit-image: built $rev" ] ||
     die "$name: not made (${said:-no word from $id}; $state); its machine is ended"
