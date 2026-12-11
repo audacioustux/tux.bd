@@ -349,16 +349,35 @@ DRAIN
   [ "$status" = instance-stopped-by-user ] || die "$old's spot request says $status, not instance-stopped-by-user: AWS could start it again; stop it by hand (task spot:stop -- $name-old) first"
 
   # The copy: a snapshot of the old disk, a volume of it, and a machine to copy
-  # with, each ended with this script however it ends.
+  # with. A try cut short (an AWS login lasts about an hour) leaves the
+  # snapshot, which the next try takes if the old machine has not run since;
+  # its volume and machine are ended here first.
+  for leftover in $(aws ec2 describe-instances --filters "Name=tag:Name,Values=$name-copy" Name=instance-state-name,Values=pending,running,stopping,stopped \
+    --query 'Reservations[].Instances[].InstanceId' --output text); do
+    echo "$name: ending $leftover, left by an earlier try"
+    aws ec2 terminate-instances --instance-ids "$leftover" --output text >/dev/null
+    aws ec2 wait instance-terminated --instance-ids "$leftover"
+  done
+  for leftover in $(aws ec2 describe-volumes --filters "Name=tag:Name,Values=$name-copy" Name=status,Values=available --query 'Volumes[].VolumeId' --output text); do
+    echo "$name: removing $leftover, left by an earlier try"
+    aws ec2 delete-volume --volume-id "$leftover"
+  done
   snapshot='' copy='' helper=''
   trap 'cleanup' EXIT
   trap 'exit 130' INT TERM HUP
   disk=$(aws ec2 describe-instances --instance-ids "$old" --query 'Reservations[0].Instances[0].[RootDeviceName, BlockDeviceMappings]' --output json |
     jq -r '.[0] as $root | .[1][] | select(.DeviceName == $root) | .Ebs.VolumeId')
   tags="{Key=Name,Value=$name-copy},{Key=tux.bd,Value=roles/spot}"
-  snapshot=$(aws ec2 create-snapshot --volume-id "$disk" --description "$name's old disk, for spot.sh migrate" \
-    --tag-specifications "ResourceType=snapshot,Tags=[$tags]" --query SnapshotId --output text)
-  echo "$name: snapshot $snapshot of its old disk; a first one can take half an hour"
+  ran=$(aws ec2 describe-instances --instance-ids "$old" --query 'Reservations[0].Instances[0].LaunchTime' --output text)
+  snapshot=$(aws ec2 describe-snapshots --owner-ids self --filters "Name=volume-id,Values=$disk" "Name=tag:Name,Values=$name-copy" Name=status,Values=pending,completed \
+    --query 'Snapshots[].[SnapshotId, StartTime]' --output json | jq -r --arg ran "$ran" 'map(select(.[1] > $ran)) | sort_by(.[1]) | last | .[0] // empty')
+  if [ -n "$snapshot" ]; then
+    echo "$name: taking $snapshot, of its old disk since it last ran"
+  else
+    snapshot=$(aws ec2 create-snapshot --volume-id "$disk" --description "$name's old disk, for spot.sh migrate" \
+      --tag-specifications "ResourceType=snapshot,Tags=[$tags]" --query SnapshotId --output text)
+    echo "$name: snapshot $snapshot of its old disk; a first one can take half an hour"
+  fi
   for _ in $(seq 360); do
     state=$(aws ec2 describe-snapshots --snapshot-ids "$snapshot" --query 'Snapshots[0].State' --output text)
     [ "$state" = pending ] || break
@@ -422,8 +441,10 @@ COPY
   echo "$name: moved to $volume; its old machine $old is stopped, the way back. Next: task spot:place, then a run (or task spot:start -- $name) wakes it"
 }
 
-# What migrate made for the copy: ended, whether the copy went well or not.
+# What migrate made for the copy: ended, whether the copy went well or not;
+# the snapshot only when the copy is done (a next try takes it).
 cleanup() {
+  status=$?
   [ -z "${helper:-}" ] || {
     aws ec2 terminate-instances --instance-ids "$helper" --output text >/dev/null
     aws ec2 wait instance-terminated --instance-ids "$helper"
@@ -431,7 +452,13 @@ cleanup() {
   [ -z "${copy:-}" ] || {
     aws ec2 wait volume-available --volume-ids "$copy" && aws ec2 delete-volume --volume-id "$copy"
   }
-  [ -z "${snapshot:-}" ] || aws ec2 delete-snapshot --snapshot-id "$snapshot"
+  if [ -n "${snapshot:-}" ]; then
+    if [ "$status" = 0 ]; then
+      aws ec2 delete-snapshot --snapshot-id "$snapshot"
+    else
+      echo "$snapshot is kept for the next try (task spot:migrate -- $name), which takes it" >&2
+    fi
+  fi
 }
 
 setup() {
