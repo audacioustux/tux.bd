@@ -899,6 +899,20 @@ class Remote(unittest.TestCase):
         self.assertEqual((r.returncode, r.stdout.strip()), (0, str(self.t / "far2")), r.stderr)
         self.assertGreater(time.monotonic() - began, 12)
 
+    def test_a_unit_whose_wakes_failed_says_so_and_when_it_is_woken_again(self):
+        (self.t / "far2/.config/remote").mkdir(parents=True)
+        (self.t / "home/address").write_text("two someone@x 2\n")
+        self.asleep()
+        state = self.t / "state"
+        state.mkdir(exist_ok=True)
+        (state / "woken-two").write_text("3")  # three wakes in a row, the last past WAKE_PAUSE
+        os.utime(state / "woken-two", (time.time() - 400,) * 2)
+        r = self.run_("--wait", "1", "true", timeout=90)
+        self.assertEqual(r.returncode, 69, r.stderr)
+        self.assertIn("two is asleep and its last 3 wakes did not bring it up", r.stderr)
+        self.assertIn("it is woken again after ", r.stderr)
+        self.assertTrue((self.t / "far2.down").exists(), "it was not woken")
+
     def test_a_wake_that_fails_ends_the_wait_at_once(self):
         (self.t / "far2/.config/remote").mkdir(parents=True)
         (self.t / "home/address").write_text("two someone@x 2\n")
