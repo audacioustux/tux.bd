@@ -256,6 +256,11 @@ def choose(workers, o):
     best = min(answered, key=rank) if answered else waking or workers[0]
     if best is waking:  # it starts: as long as that takes, within the wait
         best.patience = max(RETRY, min(BOOT, o["wait"]))
+    elif best.wake and rooms[best] is None and failed(best) >= 3:
+        # Not woken: its last wakes did not bring it up, so it waits out WAKE_AGAIN. What answers
+        # at its address meanwhile (a tunnel with nothing behind it) is not the machine refusing.
+        again = time.strftime("%H:%M", time.localtime(mark(best, "woken") + WAKE_AGAIN))
+        say(f"{best.name} is asleep and its last {failed(best)} wakes did not bring it up (why: {STATE / 'wake.log'}); it is woken again after {again}")
     for m in workers:
         if m is not best:
             m.close()
