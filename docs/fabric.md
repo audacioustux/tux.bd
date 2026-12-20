@@ -22,6 +22,8 @@ is built from the same recipe, so relay can spread its jobs over them.
 
 ## Hosts and tunnels
 
+The [n9 development host](../nodes/n9/README.md) is separate from the worker pool. It uses SSH through EC2 Instance Connect Endpoint, not a numbered Cloudflare tunnel.
+
 One tunnel per ssh endpoint, named `ssh-<n>`, with one public hostname,
 `ssh-<n>.audacioustux.com`, routed to that endpoint's sshd. One label under
 the zone, so Cloudflare's Universal certificate covers it; numbers are never

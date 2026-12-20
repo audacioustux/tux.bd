@@ -1,0 +1,43 @@
+version: '3'
+
+tasks:
+  check:
+    desc: Evaluate the ARM system and test both network paths without AWS credentials
+    cmd: ./n9.sh check
+  image:
+    desc: Build a private AMI at the reviewed revision (starts a paid builder)
+    interactive: true
+    cmd: ./n9.sh image
+  plan:
+    desc: Preview Stockholm changes against the separate n9 state
+    cmd: ./n9.sh plan
+  apply:
+    desc: Review and confirm the Stockholm changes
+    interactive: true
+    cmd: ./n9.sh apply
+  initialize:
+    desc: Format only the new blank data disk after confirming its volume ID
+    interactive: true
+    cmd: ./n9.sh initialize
+  profile:
+    desc: Install the first OMP profile and start the console
+    cmd: ./n9.sh profile
+  status:
+    desc: Show the mounted workspace and console services
+    cmd: ./n9.sh status
+  ssh:
+    desc: Open an administrative shell on the current instance
+    interactive: true
+    cmd: ./n9.sh ssh
+  attach:
+    desc: Reattach to the OMP console over private SSH
+    interactive: true
+    cmd: ./n9.sh attach
+  web:
+    desc: Forward the loopback Zellij Web listener until interrupted
+    interactive: true
+    cmd: ./n9.sh web
+  token:
+    desc: Issue a Zellij Web token in a private terminal
+    interactive: true
+    cmd: ./n9.sh token

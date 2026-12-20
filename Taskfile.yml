@@ -9,6 +9,7 @@ includes:
   n5: { taskfile: roles/guest/Taskfile.yml, dir: nodes/n5, vars: { NODE: n5, TUNNEL: ssh-6 } }
   n6: { taskfile: roles/guest/Taskfile.yml, dir: nodes/n6, vars: { NODE: n6, TUNNEL: ssh-7 } }
   spot: { taskfile: roles/spot/Taskfile.yml, dir: roles/spot }
+  n9: { taskfile: nodes/n9/Taskfile.yml, dir: nodes/n9 }
 
 tasks:
   default:
