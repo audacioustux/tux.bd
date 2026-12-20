@@ -10,7 +10,7 @@ The [group](../../roles/spot/group.tf) selects eight Graviton vCPUs, 32–64 GiB
 
 Illustration: [regional Linux Spot feed](https://website.spot.ec2.aws.a2z.com/spot.json), ap-south-1, observed 2026-12-20 18:31 UTC, feed timestamp 18:26:39 UTC. The endpoint changes. These are historical inputs, not AZ offers. For a consolidated server assume 730 running hours, 250 GiB persistent plus 16 GiB root at $0.0912/GiB-month, IPv4 at $0.005/hour, and allowances of $5 snapshots, $2 monitoring, $5 transfer and $15 disposable workflow workers. Non-primary subtotal: **$54.91** rounded. The storage and address assumptions approximate the role's local pricing notes; allowances are not measurements.
 
-The first two rows use [AWS's Mumbai price list](https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonEC2/current/ap-south-1/index.csv), published 2026-12-19 UTC, shared Linux On-Demand instance hours, SKUs `HE2USSP388KBZKR7` and `9JZJTAWUXRP3D9UG`. The 8-core Spot observation uses the same regional feed at 17:22 UTC. Hold disk size and allowances constant to isolate primary compute. Smaller hosts assume offloading, not equivalent throughput.
+The 16- and 32-core Spot rows use the 18:26 UTC feed above. The first two rows use [AWS's Mumbai price list](https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonEC2/current/ap-south-1/index.csv), published 2026-12-19 UTC, shared Linux On-Demand instance hours, SKUs `HE2USSP388KBZKR7` and `9JZJTAWUXRP3D9UG`. The 8-core Spot observation uses the same regional feed at 17:22 UTC. Hold disk size and allowances constant to isolate primary compute. Smaller hosts assume offloading, not equivalent throughput.
 
 | Illustrative host | vCPU / GiB | USD/hour | Modeled month incl. allowances |
 |---|---:|---:|---:|
