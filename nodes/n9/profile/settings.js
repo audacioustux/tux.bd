@@ -21,6 +21,7 @@ const fallbackChains = Object.fromEntries(
 const profile = {
   modelRoles, retry: { ...retry, fallbackChains }, advisor,
   task, lsp, theme, composer, statusLine, symbolPreset, tui, setupVersion,
+  terminal: { showImages: settings.terminal?.showImages },
   browser: { relay: false, relayUrl: "http://127.0.0.1:19222", headless: true },
   update: { auto: false },
   dev: { autoqaConsent: "denied" },
