@@ -29,7 +29,6 @@ let
     sha256 = "1bw4ma5ykr5hz8r0hcikw3adgnfnmcgaww147rqm0f9aayxqzfws";
   };
 
-  zfs = "${config.boot.zfs.package}/bin/zfs";
   devboxes = config.tux.devboxes;
 
   root = name: "/srv/devbox/${name}";
@@ -37,36 +36,16 @@ let
   # ".local/share/relay" -> "local-share-relay": one flat dataset name per path.
   slug = path: lib.replaceStrings [ "/" ] [ "-" ] (lib.removePrefix "." path);
 
-  # Create a dataset only if it is missing. Existing data is never touched.
-  ensure = dataset: opts:
-    let o = lib.concatMapStringsSep " " (kv: "-o ${kv}") opts;
-    in "${zfs} list ${dataset} >/dev/null 2>&1 || ${zfs} create ${o} ${dataset}";
+  snapshotted = lib.concatMap (name: [
+    "rpool/safe/devbox/${name}/home"
+    "rpool/safe/devbox/${name}/workspaces"
+  ]) (lib.attrNames devboxes);
 
-  # Same retention as rpool/safe/home in ../configuration.nix.
-  snapshotPolicy = { hourly = 24; daily = 14; monthly = 3; autosnap = true; autoprune = true; };
-
-  # Shell lines that create one devbox's datasets and give them to its user.
   datasetsFor = name: box:
-    let localDirs = map (p: "${root name}/local/${slug p}") box.unsnapshottedPaths;
-    in ''
-      ${ensure "rpool/safe/devbox/${name}" [ "mountpoint=none" ]}
-      ${ensure "rpool/safe/devbox/${name}/home" [ "mountpoint=${root name}/home" ]}
-      ${ensure "rpool/safe/devbox/${name}/workspaces" [ "mountpoint=${root name}/workspaces" ]}
-      ${ensure "rpool/local/devbox/${name}" [ "mountpoint=none" ]}
-      ${ensure "rpool/local/devbox/${name}/vm" [ "mountpoint=${root name}/vm" ]}
-      ${lib.concatMapStrings (p: ''
-        ${ensure "rpool/local/devbox/${name}/${slug p}" [ "mountpoint=${root name}/local/${slug p}" ]}
-        # The mount point inside the home, owned by the user, so its parents
-        # are writable by the user too.
-        d=${root name}/home
-        for part in ${lib.concatStringsSep " " (lib.splitString "/" p)}; do
-          d="$d/$part"; mkdir -p "$d"; chown ${toString box.uid}:users "$d"
-        done
-      '') box.unsnapshottedPaths}
-      chown ${toString box.uid}:users ${lib.concatStringsSep " " ([ "${root name}/home" "${root name}/workspaces" ] ++ localDirs)}
-      # The hypervisor runs as microvm and creates its disk images here.
-      chown microvm:kvm ${root name}/vm
-    '';
+    let
+      shares = lib.concatMap (path: [ (slug path) path ]) box.unsnapshottedPaths;
+      args = [ name (root name) (toString box.uid) ] ++ shares;
+    in "prepare_devbox ${lib.escapeShellArgs args}";
 
   devboxOptions = { name, ... }: {
     options = {
@@ -254,12 +233,8 @@ in
           after = [ "zfs.target" ];
           before = map (name: "microvm@${name}.service") (lib.attrNames devboxes);
           serviceConfig = { Type = "oneshot"; RemainAfterExit = true; };
-          script = ''
-            set -eu
-            ${ensure "rpool/safe/devbox" [ "mountpoint=none" ]}
-            ${ensure "rpool/local/devbox" [ "mountpoint=none" ]}
-            ${lib.concatStrings (lib.mapAttrsToList datasetsFor devboxes)}
-          '';
+          path = [ config.boot.zfs.package ];
+          script = builtins.readFile ./datasets.sh + lib.concatLines (lib.mapAttrsToList datasetsFor devboxes);
         };
       }
 
@@ -273,16 +248,8 @@ in
       }) devboxes)
     ];
 
-    # Each devbox's snapshotted datasets go off-machine too, when that is on
-    # (../backup.nix); the unsnapshotted ones are rebuilt, so they stay here.
-    tux.backup.datasets = lib.concatMap (name: [
-      "rpool/safe/devbox/${name}/home"
-      "rpool/safe/devbox/${name}/workspaces"
-    ]) (lib.attrNames devboxes);
-
-    services.sanoid.datasets = lib.listToAttrs (lib.concatMap (name: [
-      (lib.nameValuePair "rpool/safe/devbox/${name}/home" snapshotPolicy)
-      (lib.nameValuePair "rpool/safe/devbox/${name}/workspaces" snapshotPolicy)
-    ]) (lib.attrNames devboxes));
+    # Only the snapshotted datasets go off-machine (../backup-sender).
+    tux.backup.datasets = snapshotted;
+    services.sanoid.datasets = import ../backup-sender/snapshots.nix lib snapshotted;
   };
 }

@@ -50,7 +50,7 @@ Restarting or rebuilding a devbox never touches the datasets. The datasets
 service only creates what is missing.
 
 The snapshotted datasets (home, workspaces) are also replicated off-machine,
-hourly, when `tux.backup` is on (`../backup.nix`); the unsnapshotted ones are
+hourly, when `tux.backup` is on (`../backup-sender`); the unsnapshotted ones are
 rebuilt, so they stay here. Keep large churning data such as caches and build
 output in `unsnapshottedPaths`, or it lands in every snapshot and backup.
 

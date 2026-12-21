@@ -11,7 +11,7 @@
 # last snapshot both sides share.
 #
 # The receiving side: a dedicated account, limited by `zfs allow` to <target>
-# (see ../imac/setup-backup-receiver.sh). This side's key:
+# (see ../backup-target/setup-ubuntu.sh). This side's key:
 # /var/lib/syncoid/backup_ed25519, made once with
 #   sudo -u syncoid ssh-keygen -t ed25519 -N "" -f /var/lib/syncoid/backup_ed25519
 #

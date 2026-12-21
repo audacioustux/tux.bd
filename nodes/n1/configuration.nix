@@ -8,6 +8,15 @@ let
     in "${zfs} list ${dataset} 2>/dev/null || ${zfs} create ${opts} ${dataset}";
 
   repoDir = "/home/audacioustux/tux.bd";
+  repoService = name: text: {
+    Type = "oneshot";
+    User = "audacioustux";
+    WorkingDirectory = repoDir;
+    ExecStart = lib.getExe (pkgs.writeShellApplication {
+      inherit name text;
+      runtimeInputs = [ pkgs.git ];
+    });
+  };
 
   # Kernel 7.2 (owner, 2026-11-15: the newest kernel a ZFS release supports; TheGrid's
   # io_uring floor is 7.0, D133). The root pool is on ZFS, and OpenZFS 2.4.4 supports Linux up
@@ -74,14 +83,12 @@ in {
   # rpool/safe/* — all persistent data. Retention: 24h / 14d / 3mo.
   services.sanoid = {
     enable   = true;
-    datasets =
-      let snap = { hourly = 24; daily = 14; monthly = 3; autosnap = true; autoprune = true; };
-      in {
-        "rpool/safe/home"        = snap;
-        "rpool/safe/persist"     = snap;
-        "rpool/safe/garage-meta" = snap;
-        "rpool/safe/garage-data" = snap;
-      };
+    datasets = import ../../roles/backup-sender/snapshots.nix lib [
+      "rpool/safe/home"
+      "rpool/safe/persist"
+      "rpool/safe/garage-meta"
+      "rpool/safe/garage-data"
+    ];
   };
 
   # ── Backup ──────────────────────────────────────────────────────────────────
@@ -174,30 +181,7 @@ in {
   networking.hostName              = "audacioustux-lap-hp1";
   networking.networkmanager.enable = true;
 
-  # ── Firewall ────────────────────────────────────────────────────────────────
-  # LAN (192.168.31.0/24) only. Remote access goes out through the
-  # Cloudflare Tunnel (cloudflared connects outbound and proxies to
-  # localhost), so no inbound WAN ports are required.
-  networking.firewall = {
-    enable            = true;
-    allowedTCPPorts   = [ 22 1080 3900 3901 ];
-    allowedUDPPorts   = [ 1080 ];
-    # Devcontainer ports (manifest: 8000-8007, 4433-4440). LAN only, like the rest.
-    allowedTCPPortRanges = [ { from = 8000; to = 8007; } { from = 4433; to = 4440; } ];
-    allowedUDPPortRanges = [ { from = 8000; to = 8007; } { from = 4433; to = 4440; } ];
-    extraCommands = ''
-      iptables -I nixos-fw 1 -p tcp -m multiport --dports 22,1080,3900,3901 ! -s 192.168.31.0/24 -i wlo1 -j nixos-fw-refuse
-      iptables -I nixos-fw 1 -p udp -m multiport --dports 1080               ! -s 192.168.31.0/24 -i wlo1 -j nixos-fw-refuse
-      iptables -I nixos-fw 1 -p tcp -m multiport --dports 8000:8007,4433:4440 ! -s 192.168.31.0/24 -i wlo1 -j nixos-fw-refuse
-      iptables -I nixos-fw 1 -p udp -m multiport --dports 8000:8007,4433:4440 ! -s 192.168.31.0/24 -i wlo1 -j nixos-fw-refuse
-    '';
-    extraStopCommands = ''
-      iptables -D nixos-fw -p tcp -m multiport --dports 22,1080,3900,3901 ! -s 192.168.31.0/24 -i wlo1 -j nixos-fw-refuse 2>/dev/null || true
-      iptables -D nixos-fw -p udp -m multiport --dports 1080               ! -s 192.168.31.0/24 -i wlo1 -j nixos-fw-refuse 2>/dev/null || true
-      iptables -D nixos-fw -p tcp -m multiport --dports 8000:8007,4433:4440 ! -s 192.168.31.0/24 -i wlo1 -j nixos-fw-refuse 2>/dev/null || true
-      iptables -D nixos-fw -p udp -m multiport --dports 8000:8007,4433:4440 ! -s 192.168.31.0/24 -i wlo1 -j nixos-fw-refuse 2>/dev/null || true
-    '';
-  };
+  networking.firewall = import ./firewall.nix lib;
 
   # ── Services ────────────────────────────────────────────────────────────────
   services.fail2ban   = { enable = true; maxretry = 5; };
@@ -265,21 +249,7 @@ in {
   # File change in ~/tux.bd → immediate commit. Daily timer → push to GitHub.
   systemd.services.config-repo-commit = {
     description   = "Auto-commit changes in ~/tux.bd";
-    serviceConfig = {
-      Type             = "oneshot";
-      User             = "audacioustux";
-      WorkingDirectory = repoDir;
-      ExecStart        = pkgs.writeShellApplication {
-        name          = "config-repo-commit";
-        runtimeInputs = [ pkgs.git ];
-        text          = ''
-          git add -A
-          # Unsigned: the signing key for this repo lives on another machine
-          # and is not available here, so a signed auto-commit always failed.
-          git diff --cached --quiet || git -c commit.gpgsign=false commit -m "auto: sync $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-        '';
-      } + "/bin/config-repo-commit";
-    };
+    serviceConfig = repoService "config-repo-commit" (builtins.readFile ./config-repo-commit.sh);
   };
 
   systemd.paths.config-repo-commit = {
@@ -291,16 +261,7 @@ in {
     description   = "Daily git push for ~/tux.bd";
     after         = [ "network-online.target" ];
     wants         = [ "network-online.target" ];
-    serviceConfig = {
-      Type             = "oneshot";
-      User             = "audacioustux";
-      WorkingDirectory = repoDir;
-      ExecStart        = pkgs.writeShellApplication {
-        name          = "config-repo-push";
-        runtimeInputs = [ pkgs.git ];
-        text          = "git push";
-      } + "/bin/config-repo-push";
-    };
+    serviceConfig = repoService "config-repo-push" "git push";
   };
 
   systemd.timers.config-repo-push = {

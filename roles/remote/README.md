@@ -13,7 +13,7 @@ falls back to running here. `remote --help` has the options and exit codes.
 | `../../images/devbox/remote-serve.py` | the worker, in its image | the key's forced command: queue, checkout, run, clean up |
 | `PROJECT.sh` | the caller, `~/.local/share/remote/` | how the project runs there: its tools, its databases |
 | `key`, `known_hosts`, `address` | the same folder | a key that can do only this, and the workers, one a line: `NAME USER@HOST PORT` |
-| `test_remote.py` | here | both halves against a stand-in for ssh |
+| `test_remote.py`, `fixtures/` | here | both halves against a stand-in for ssh |
 
 ## How runs share the workers
 

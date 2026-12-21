@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Run a Cloudflare tunnel connector on this Ubuntu host (../docs/fabric.md).
-#   sudo ./setup-tunnel.sh ssh-5
+# Run a Cloudflare tunnel connector on this Ubuntu host (../../docs/fabric.md).
+#   sudo ./setup-ubuntu.sh ssh-5
 # Installs the pinned cloudflared release (amd64, checked against the checksum
 # in its release notes) and a hardened service. Paste the token, or the
 # dashboard's whole install command; nothing is shown. Safe to run again.
@@ -24,6 +24,7 @@ token=${line##* }
 install -d -m 700 /etc/cloudflared
 (umask 077; printf %s "$token" > "/etc/cloudflared/$name.token")
 
+# Keep the unit here so the installer can be copied to the host on its own.
 cat > "/etc/systemd/system/cloudflared-$name.service" <<UNIT
 [Unit]
 Description=Cloudflare Tunnel connector ($name)

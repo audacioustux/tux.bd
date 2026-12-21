@@ -1,0 +1,4 @@
+web_sharing "on"
+session_serialization false
+show_release_notes false
+show_startup_tips false

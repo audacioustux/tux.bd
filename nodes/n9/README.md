@@ -1,0 +1,85 @@
+# n9 · Stockholm OMP host
+
+One replaceable ARM64 Spot machine, one encrypted workspace disk. The client can leave; Zellij and OMP run on n9. A replacement opens the same saved console session, **not** the old processes. Reconcile interrupted work before issuing another command. This is a trusted development host, not a runner for arbitrary pull requests.
+
+| Owner | Scope |
+|---|---|
+| `flake.nix`, `host/` | ARM64 OS, SSH, metadata firewall, disk verification, browser and console |
+| `image.sh`, `image-data.sh` | A private AMI built from a reviewed commit, without a workspace or credentials |
+| `network.tf`, `volume.tf`, `group.tf` | Private SSH, disk and attachment role, launch template and one Spot group |
+| `backup.tf` | Daily workspace snapshots and a separate lifecycle service role |
+| `n9.sh`, `provision.sh`, `access.sh` | Operator commands, AWS preflight and private SSH |
+| `initialize.sh`, `profile/` | First format and first profile, never part of boot |
+
+This is a **new host**, not an import of the Ubuntu pilot. Never use the pilot disk: its external deletion schedule is independent of OpenTofu. Never reuse the Mumbai [worker](../../roles/spot/README.md) state. The only optional shared resource is an existing EC2 Instance Connect Endpoint (EICE); n9 neither changes nor owns it.
+
+## Before spending
+
+Run `task n9:check` from the repository root with Nix flakes, OpenTofu, ShellCheck and Task. It evaluates the ARM system and runs provider-mocked plans. It does not build an AMI, launch EC2 or test the network. The operator also needs AWS CLI v2, OpenSSH, jq, Git and Bun.
+
+The group starts at zero. At one, the Spot ceiling is $0.14/h ($104.16 for 744 hours), **not a bill cap**. Budget the 128 GiB gp3 disk even when stopped, a 32 GiB root while running, public IPv4 for outbound traffic, AMI snapshots, backups, transfer, tax and other AWS workloads against the shared $200/month. The image builder is separately billed On-Demand. No automatic On-Demand fallback. One zone keeps the disk attachable but cannot survive a zone outage. No recovery time is guaranteed.
+
+Use a trusted operator account. Keep the keys, endpoint IDs, account and state out of Git. These commands create **new** keys; do not overwrite existing ones.
+
+```sh
+export AWS_PROFILE=tickify
+cfg=${XDG_CONFIG_HOME:-$HOME/.config}/tux.bd/n9
+install -d -m 700 "$cfg"
+aws sts get-caller-identity --query Account --output text
+read -r -p 'Expected AWS account ID: ' account
+printf '%s\n' "$account" > "$cfg/account"
+ssh-keygen -t ed25519 -f "$cfg/admin" -C n9-admin
+ssh-keygen -t ed25519 -f "$cfg/dev" -C n9-dev
+```
+
+Back up these keys and `${XDG_STATE_HOME:-$HOME/.local/state}/tux.bd/n9/` privately. Use one operator and one copy of this local state. With encrypted keys, unlock them in `ssh-agent` before running tasks. Do not copy operator AWS credentials to the host.
+
+## Build and provision
+
+1. Review and land the changes. From the clean `main` commit run `task n9:image` and confirm the revision. A temporary `m7g.large` with no inbound rules builds NixOS from GitHub and shuts down. The script requires the success marker before imaging. Keep the printed AMI ID. If the client dies, check for the printed builder and security group; the EXIT trap cannot run after a hard kill. Retain the last working AMI and snapshot for rollback.
+2. Save the selected AMI and explicit power state. Check for an existing endpoint first. If sharing one, confirm its owner will retain it through pilot teardown. The wrapper requires an exclusive security group with TCP 22 egress to the exact default subnet CIDR or all IPv4. It does not broaden permissions. If none exists, omit `existing_endpoint` and OpenTofu creates a restricted one.
+
+```sh
+aws ec2 describe-instance-connect-endpoints --region eu-north-1 \
+  --query 'InstanceConnectEndpoints[].[InstanceConnectEndpointId,SecurityGroupIds,State]'
+read -r -p 'Reviewed AMI: ' ami
+jq -n --arg ami "$ami" '{ami_id:$ami, running:false}' > "$cfg/host.tfvars.json"
+# To reuse an endpoint, add this property to the object with the actual IDs:
+# "existing_endpoint": {"id":"eice-…", "security_group_id":"sg-…"}
+task n9:plan
+task n9:apply
+```
+
+3. Inspect the plan before confirming. Expect new n9 resources only, **no replacements, no pilot or worker edits**. A stopped apply still creates billable storage. To start, change `running` to `true`, re-plan and apply. Wait for one in-service instance and the host key on the EC2 console. The first boot attaches the empty disk but cannot start the workspace. `task n9:ssh` opens a root recovery shell independently of that disk.
+4. Check the disk ID against the apply output, then run `task n9:initialize` once. It requires the exact ID and refuses a mounted device, partitions or signatures. If interrupted after formatting, inspect the disk as root; never wipe it to make a retry pass.
+5. Prepare a dedicated capped OmniRoute key at `$cfg/omni.tux.bd.key` (mode 0600). Review the local `~/.omp/agent/{config,models}.yml` and `~/.agents/skills` first. Run `task n9:profile` once. It installs the selected preferences and skills as `dev`, fixes the endpoint to `omni.tux.bd`, disables auto-update and personal browser use by default, and sets a $0.25 session guard, not a gateway spending limit. It does not transfer login databases, session history, project files or Git credentials. Choose project access and any optional delivery tooling separately.
+
+## Workspace backups
+
+Amazon Data Lifecycle Manager (DLM) starts a daily snapshot within an hour of 20:00 UTC and keeps the latest seven, even when the host is stopped. Only the encrypted `n9-data` volume is in scope. Reserve that name for the live disk; don't give it to a restore. The snapshots inherit the disk's encryption and contain the entire profile, including credentials. Limit access accordingly. They are crash-consistent, not a database export or protection against loss of the account.
+
+For an existing host, `task n9:plan` should add only the DLM policy, its IAM role and inline permissions. No new image or restart is needed. The operator needs `iam:PassRole` on `n9-workspace-backup`. The disk uses the AWS-managed `aws/ebs` key; verify key access separately if using a customer-managed key.
+
+After `task n9:apply`, verify a completed encrypted snapshot after the first window and check regularly thereafter. An enabled policy alone is not evidence of a backup. Set `volume` to the workspace volume ID from the apply output:
+
+```sh
+aws ec2 describe-snapshots --region eu-north-1 --owner-ids self \
+  --filters "Name=volume-id,Values=${volume:?}" Name=tag:aws:dlm:lifecycle-schedule-name,Values=n9-workspace-daily \
+  --query 'reverse(sort_by(Snapshots,&StartTime))[].[StartTime,State,Encrypted,SnapshotId]' --output table
+```
+
+After the eighth successful run, check that rotation settles at seven. If the newest backup is stale or the count keeps growing, check the volume tag, DLM policy status and IAM errors. Storage is billed for retained blocks and changes, not seven full copies by default. Manual snapshots aren't rotated. Removing the policy leaves stored snapshots billable.
+
+Before moving unique work, restore a completed snapshot to a new encrypted volume in an isolated recovery host's zone. Mount only the disposable copy, allowing ext4 journal recovery, and verify known files. Never start the restored agents or attach the copy alongside the original. Remove the test volume after verification.
+
+## Use and recovery
+
+The profile keeps OmniRoute fallbacks only. It copies the operator's advisor settings but uses the reviewed `profile/WATCHDOG.yml`, not a personal watchdog. With the advisor enabled, the Engineering reviewer follows the advisor role, inspects the main session every five turns and has read-only tools. Check `/advisor status` for usage. A project can add its own watchdogs. Existing hosts need a separate settings update; don't rerun `profile`.
+
+- `task n9:status` checks the mount, OMP, Chromium, services and terminal. `task n9:attach` joins the managed console. For Web, use `task n9:token` privately and keep `task n9:web` running; visit `http://127.0.0.1:8082/n9`. EICE closes tunnels after at most one hour. Reconnect then or after replacement. Revoke tokens with `zellij web --revoke-all-tokens` as `dev`.
+- Use OMP's own headless browser for UI checks. `app: "relay"` requires a separately approved tunnel to loopback port 19222. The old iMac pilot grant does not apply. Processes that can reach a live relay can control signed-in tabs. Never expose relay, DevTools or Zellij Web publicly.
+- Stop by draining work and setting `running` to `false` before plan/apply. The root is disposable. For a clean checkpoint, snapshot the detached data disk. A restored copy has the original identities and marker: keep it offline, rotate credentials and verify the source before rebinding it. Never force-detach or start two writers.
+- For a release, build a reviewed image and change `ami_id`. The launch template changes the **next** start only. To switch or roll back, first stop and verify the old attachment is gone, then select the tested AMI and start. Do not remove the data volume from configuration or bypass `prevent_destroy`.
+- If a service is down, use `task n9:ssh` and `journalctl -b -u n9-volume -u n9-web -u n9-omp`. EC2 health alone does not detect an unusable workspace. Check the volume ID, ownership, marker and profile before restarting a unit. Reload rather than stop the firewall: stopping it also stops SSH and the workspace. If no host launches, inspect the group's activity history and compare current Spot prices to the ceiling.
+
+Before accepting a real project, rehearse a replacement with disposable data: verify the same `/workspaces` file, session ID and dirty checkout return, no interrupted action repeats, metadata access as `dev` is denied, both browser viewports render, and no public listener is reachable. Time until useful work resumes, not just until EC2 reports healthy. Keep the previous host available for rollback until that drill passes.

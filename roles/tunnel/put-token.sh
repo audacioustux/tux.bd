@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Place a Cloudflare tunnel's token on this host and start its connector.
-#   sudo ./put-tunnel-token.sh ssh-3
+#   sudo ./put-token.sh ssh-3
 # Paste the token, or the dashboard's whole install command; nothing is shown.
 set -euo pipefail
 name=${1:?tunnel name, as in tux.cloudflared.extraTunnels}

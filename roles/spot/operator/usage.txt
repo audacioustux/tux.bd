@@ -1,0 +1,12 @@
+The spot units, from the laptop's admin account (README.md):
+  spot.sh setup               once: the admin key, the Cloudflare API token (hidden), the budget's email
+  spot.sh login               aws login --remote, with the pinned aws (the laptop's has no login)
+  spot.sh check               without credentials: the files are well formed, the system evaluates
+  spot.sh plan | apply | ...  OpenTofu, on this folder
+  spot.sh place               let `remote` (the developer account) use the units; sudo
+  spot.sh status              each unit's state and spot request
+  spot.sh start|stop NAME     by hand: `remote` starts them, and they stop themselves
+  spot.sh ssh NAME [COMMAND]  root on a unit's host, through the Instance Connect Endpoint
+OpenTofu's state (it holds secrets) and providers live in
+~/.local/state/tux.bd/spot, AWS credentials come from `aws login`, and the
+rest from ~/.config/tux.bd: nothing of it in the repository.

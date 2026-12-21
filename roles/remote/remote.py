@@ -139,19 +139,28 @@ class Machine:
         self.address, self.control = address, work / f"ssh-{self.name}"
         wake = HOME / "wake" / self.name  # a machine that can be woken may be asleep
         self.wake = wake if os.access(wake, os.X_OK) else None
-        self.options = ["-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-i", str(HOME / "key"), "-o", f"UserKnownHostsFile={HOME / 'known_hosts'}", "-o", f"HostKeyAlias={self.name}"]
-        self.options += ["-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=20", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3", "-o", "LogLevel=ERROR", "-F", "none", "-p", port]
+        self.options = [
+            "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-i", str(HOME / "key"),
+            "-o", f"UserKnownHostsFile={HOME / 'known_hosts'}", "-o", f"HostKeyAlias={self.name}",
+            "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=20",
+            "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3",
+            "-o", "LogLevel=ERROR", "-F", "none", "-p", port,
+            "-o", f"ControlPath={self.control}",
+        ]
         self.master = None
         self.patience = RETRY  # seconds to come back in; more for one being woken
         self.waker = None  # its wake, when this client woke it
 
     def ssh(self, *more):
-        return ["ssh", *self.options, "-o", f"ControlPath={self.control}", "-o", "ControlMaster=no", *more]
+        return ["ssh", *self.options, "-o", "ControlMaster=no", *more]
 
     def connect(self):
         """One connection for all that follows; without it each makes its own."""
         self.close()
-        self.master = subprocess.Popen(["ssh", *self.options, "-o", f"ControlPath={self.control}", "-M", "-N", self.address], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.master = subprocess.Popen(
+            ["ssh", *self.options, "-M", "-N", self.address],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
         end = time.monotonic() + 25
         while time.monotonic() < end and self.master.poll() is None and not self.control.exists():
             time.sleep(0.05)
@@ -166,36 +175,45 @@ class Machine:
     def again(self, what, attempt):
         """`attempt` until it works, for a while: Wi-Fi drops, and a woken machine
         takes minutes to start. A wake that AWS refused ends the wait at once."""
-        end, pause, error = time.monotonic() + self.patience, 1, ""
+        end, pause = time.monotonic() + self.patience, 1
         while True:
             r = attempt()
             if r.returncode == 0:
                 return r.stdout
             text = r.stderr or ""
             # git and ssh print the cause above their last line ("the remote end hung up")
-            error = [" | ".join(text.strip().splitlines()[-4:]) or f"ssh ended with {r.returncode}"]
+            error = " | ".join(text.strip().splitlines()[-4:]) or f"ssh ended with {r.returncode}"
             if "Permission denied" in text or "Host key verification failed" in text:
-                raise Stop(LOST, f"the machine does not let this key in, or is another one ({error[0]}); nothing ran")
-            raced = "cannot lock ref" in text or "already exists" in text or "failed to update ref" in text  # somebody sends the same
-            dropped = any(t in text for t in ("Could not read from remote repository", "the remote end hung up", "unexpected disconnect while reading sideband packet"))
+                raise Stop(LOST, f"the machine does not let this key in, or is another one ({error}); nothing ran")
+            raced = any(t in text for t in ("cannot lock ref", "already exists", "failed to update ref"))
+            dropped = any(t in text for t in (
+                "Could not read from remote repository", "the remote end hung up",
+                "unexpected disconnect while reading sideband packet",
+            ))
             if r.returncode != 255 and not raced and not dropped:
-                raise Stop(REFUSED, f"{what}: {error[0]}")
+                raise Stop(REFUSED, f"{what}: {error}")
             if self.waker and self.waker.poll():
                 raise Stop(LOST, f"{self.name} did not start: its wake ended {self.waker.returncode} (the reason is in {STATE / 'wake.log'}); nothing ran")
             if time.monotonic() > end:
-                raise Stop(LOST, f"cannot reach the machine ({error[0]}); nothing ran")
+                raise Stop(LOST, f"cannot reach the machine ({error}); nothing ran")
             time.sleep(pause)
             if not raced:
                 pause = min(pause * 2, 10)
                 self.connect()
 
+    def request(self, command, timeout=None):
+        return subprocess.run(
+            self.ssh(self.address, command), stdin=subprocess.DEVNULL,
+            capture_output=True, text=True, timeout=timeout,
+        )
+
     def ask(self, request):
-        return self.again(request.split()[0], lambda: subprocess.run([*self.ssh(self.address), request], capture_output=True, text=True, stdin=subprocess.DEVNULL))
+        return self.again(request.split()[0], lambda: self.request(request))
 
     def once(self, request):
         """One try, for looking around: the result, or None."""
         with contextlib.suppress(subprocess.TimeoutExpired):
-            r = subprocess.run([*self.ssh(self.address), request], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
+            r = self.request(request, timeout=30)
             return r.stdout if r.returncode == 0 else None
 
 
@@ -248,11 +266,13 @@ def choose(workers, o):
         return fits(rooms[m], o)
 
     def rank(m):
-        return (not now(m), now(m) and m.wake is not None, rooms[m]["waiting"], -rooms[m]["free"])
+        ready = now(m)
+        return (not ready, ready and m.wake is not None, rooms[m]["waiting"], -rooms[m]["free"])
 
     waking = None
     if not any(now(m) for m in answered) and (not answered or sum(rooms[m]["waiting"] for m in answered) >= WAKE_WAITING):
-        waking = wake([m for m in workers if m.wake and rooms[m] is None], "runs are waiting and there is no room" if answered else "nothing else answers")
+        sleeping = [m for m in workers if m.wake and rooms[m] is None]
+        waking = wake(sleeping, "runs are waiting and there is no room" if answered else "nothing else answers")
     best = min(answered, key=rank) if answered else waking or workers[0]
     if best is waking:  # it starts: as long as that takes, within the wait
         best.patience = max(RETRY, min(BOOT, o["wait"]))
@@ -268,7 +288,7 @@ def choose(workers, o):
 def room(m):
     """How full it is, as it says; None if it did not answer."""
     with contextlib.suppress(subprocess.TimeoutExpired, ValueError):
-        r = subprocess.run([*m.ssh(m.address), "room"], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
+        r = m.request("room", timeout=30)
         if r.returncode == REFUSED:  # older: it runs, but cannot say how full it is
             return {"slots": 0, "running": 0, "alone": False, "waiting": 0, "free": 0, "most": 1 << 30}
         if r.returncode == 0:
@@ -376,7 +396,10 @@ def snapshot(o, work):
     for who in ("AUTHOR", "COMMITTER"):  # the same commit in every clone
         env |= {f"GIT_{who}_NAME": "remote", f"GIT_{who}_EMAIL": "remote", f"GIT_{who}_DATE": "@0 +0000"}
     (work / "objects").mkdir()
-    git = ["git", "-c", "gc.auto=0", "-c", "pack.windowMemory=64m", "-c", "core.hooksPath=/dev/null", "-c", "push.followTags=false", "-c", "push.recurseSubmodules=no", "-c", "advice.addEmbeddedRepo=false"]
+    git = [
+        "git", "-c", "gc.auto=0", "-c", "pack.windowMemory=64m", "-c", "core.hooksPath=/dev/null",
+        "-c", "push.followTags=false", "-c", "push.recurseSubmodules=no", "-c", "advice.addEmbeddedRepo=false",
+    ]
     index = Path(out("git", "rev-parse", "--path-format=absolute", "--git-path", "index"))
     if o["commit"] or not index.exists():
         out(*git, "read-tree", "HEAD", env=env)
@@ -472,7 +495,10 @@ class Caller:
                 request, first = f"attach {self.id} {self.seen[b'o']} {self.seen[b'e']}", b""
             else:
                 request, first = self.request, self.script
-            self.p = p = subprocess.Popen([*self.machine.ssh(self.machine.address), request], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            self.p = p = subprocess.Popen(
+                self.machine.ssh(self.machine.address, request),
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            )
             errors = []
             threading.Thread(target=lambda f=p.stderr, e=errors: e.extend(f.read().decode(errors="replace").strip().splitlines()[-1:]), daemon=True).start()
             notes = 0
@@ -565,7 +591,8 @@ class Caller:
     def cancel(self):
         self.stopping = True
         with contextlib.suppress(Exception):
-            subprocess.run([*self.machine.ssh(self.machine.address), f"cancel {self.id}"], timeout=15, capture_output=True, stdin=subprocess.DEVNULL)
+            subprocess.run(self.machine.ssh(self.machine.address, f"cancel {self.id}"),
+                           timeout=15, capture_output=True, stdin=subprocess.DEVNULL)
         if self.p:
             self.p.kill()
 
@@ -593,6 +620,33 @@ def job_turn():
         time.sleep(1)
 
 
+def show_status(workers):
+    if len(workers) == 1:
+        workers[0].connect()
+        print(workers[0].ask("status"), end="")
+        return
+    for machine, text in zip(workers, each(workers, lambda m: m.once("status"))):
+        print(f"== {machine.name}")
+        print(text or ("asleep" if machine.wake else "not reached"), end="" if text else "\n")
+
+
+def enter_project():
+    """Enter the checkout root and locate the matching worker setup script."""
+    try:
+        os.chdir(out("git", "rev-parse", "--show-toplevel"))
+    except subprocess.CalledProcessError:
+        raise Stop(REFUSED, "not in a git repository") from None
+    try:
+        origin = out("git", "config", "remote.origin.url")
+    except subprocess.CalledProcessError:
+        origin = os.getcwd()
+    project = re.sub(r"[^a-z0-9_-]", "-", Path(origin).name.removesuffix(".git").lower())
+    prologue = HOME / f"{project}.sh"
+    if not prologue.is_file():
+        raise Stop(REFUSED, f"{prologue} is missing: it says how this project runs there")
+    return project, prologue
+
+
 def main(argv):
     o, command = options(argv)
     with tempfile.TemporaryDirectory(prefix="remote.") as folder:
@@ -611,26 +665,9 @@ def main(argv):
             signal.signal(s, stop)
         try:
             if o["status"]:
-                if len(workers) == 1:
-                    workers[0].connect()
-                    print(workers[0].ask("status"), end="")
-                    return 0
-                for m, text in zip(workers, each(workers, lambda m: m.once("status"))):
-                    print(f"== {m.name}")
-                    print(text or ("asleep" if m.wake else "not reached"), end="" if text else "\n")
+                show_status(workers)
                 return 0
-            try:
-                os.chdir(out("git", "rev-parse", "--show-toplevel"))
-            except subprocess.CalledProcessError:
-                raise Stop(REFUSED, "not in a git repository") from None
-            try:
-                origin = out("git", "config", "remote.origin.url")
-            except subprocess.CalledProcessError:
-                origin = os.getcwd()
-            project = re.sub(r"[^a-z0-9_-]", "-", Path(origin).name.removesuffix(".git").lower())
-            prologue = HOME / f"{project}.sh"
-            if not prologue.is_file():
-                raise Stop(REFUSED, f"{prologue} is missing: it says how this project runs there")
+            project, prologue = enter_project()
             s = snapshot(o, work)
             script = prologue.read_bytes() + b"\n" + shlex.join(command).encode() + b"\n"
             held = job_turn()  # noqa: F841 (kept until this client ends)
@@ -651,7 +688,10 @@ def main(argv):
                         raise
                     result = {"code": LOST, "kind": "lost", "message": e.message}
                 else:
-                    request = f"run {id} {project} {s['commit']} {base} {o['seconds']} {o['mib']} {o['exclusive']} {max(wait, 1)} {len(script)} {s['label']}"
+                    request = (
+                        f"run {id} {project} {s['commit']} {base} {o['seconds']} {o['mib']} "
+                        f"{o['exclusive']} {max(wait, 1)} {len(script)} {s['label']}"
+                    )
                     caller = Caller(machine, id, request, script)
                     others = [m for m in workers if m is not machine and m not in gone]
                     mover = threading.Thread(target=caller.move, args=(others, o), daemon=True)

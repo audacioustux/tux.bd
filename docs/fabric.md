@@ -24,6 +24,8 @@ is built from the same recipe, so relay can spread its jobs over them.
 
 ## Hosts and tunnels
 
+The [n9 development host](../nodes/n9/README.md) is separate from the worker pool. It uses SSH through EC2 Instance Connect Endpoint, not a numbered Cloudflare tunnel.
+
 One tunnel per ssh endpoint, named `ssh-<n>`, with one public hostname,
 `ssh-<n>.audacioustux.com`, routed to that endpoint's sshd. One label under
 the zone, so Cloudflare's Universal certificate covers it; numbers are never
@@ -35,7 +37,7 @@ reused.
 | `ssh-2` | Mac mini (remote) | Mac mini | `ssh://localhost:22` | connected, login not tested; was DEVBOX_2 (`tickify.tux.bd`) |
 | `ssh-3` | devbox `main` (VM on the laptop) | the laptop, `tux.cloudflared.extraTunnels` | `ssh://localhost:2222` | DEVBOX_1 renamed; token pending |
 | `ssh-4` | n4, devbox on the MacBook | its own container, `../roles/guest` | `ssh://devbox:2222` | connected; a worker for `remote` |
-| `ssh-5` | iMac (backup target) | iMac, `imac/setup-tunnel.sh` | `ssh://localhost:22` | created; token pending |
+| `ssh-5` | iMac (backup target) | iMac, `../roles/tunnel/setup-ubuntu.sh` | `ssh://localhost:22` | created; token pending |
 | `ssh-6` | n5, devbox on a second Mac | its own container, `../roles/guest` | `ssh://devbox:2222` | to be created; in ssh-4's Access app, so the same service token serves both |
 | `ssh-7` | n6, devbox on the Mac mini | its own container, `../roles/guest` | `ssh://devbox:2222` | to be created; in ssh-4's Access app, like ssh-6 |
 | `ssh-8`, `ssh-9` | n7, n8: spot units in AWS | their own containers, `../roles/spot` | `ssh://devbox:2222` | OpenTofu makes the tunnels, names and Access apps; the service token "pool from dev" |
@@ -66,7 +68,7 @@ moved (open question 2).
 
 - Bulk, at home: direct on the LAN, not through Cloudflare (it would cross the
   internet uplink twice). This is the laptop -> iMac backup (syncoid, raw ZFS
-  sends; `nixos/backup.nix`).
+  sends; `roles/backup-sender`).
 - heavy commands, laptop's devbox -> `n4`: through `ssh-4`, with an Access service
   token. A service token is a secret: it lives in a private file on the sender,
   like the tunnel tokens.
@@ -153,9 +155,9 @@ Each phase starts on the owner's go-ahead.
 - ssh-3's connector runs on the laptop, not in the VM as first planned: the
   developer has passwordless sudo in the VM, so a token there would be readable
   by any agent or job.
-- Tokens are placed by the owner: `nixos/put-tunnel-token.sh ssh-3` on the
+- Tokens are placed by the owner: `task n1:token -- ssh-3` on the
   laptop (rotate ssh-3's first: the old token is in an old `.env`), and
-  `imac/setup-tunnel.sh ssh-5` on the iMac.
+  `sudo roles/tunnel/setup-ubuntu.sh ssh-5` on the iMac.
 - `ssh-4`: the owner's go-ahead on 2026-11-30, for an unprivileged, isolated
   container. DEVBOX (5afe3290-06b6-4a82-9461-add97160816a) renamed; route
   ssh-4.audacioustux.com -> `ssh://devbox:2222`; its Access app also covers the

@@ -18,28 +18,7 @@ HERE = Path(__file__).resolve().parent
 SERVE = HERE.parent.parent / "images/devbox/remote-serve.py"
 HOOKS = SERVE.parent / "hooks"
 
-SSH = r"""#!/usr/bin/env python3
-import os, signal, sys, time
-T = os.environ["RT"]
-port = sys.argv[sys.argv.index("-p") + 1]
-far = T + "/far" + ("" if port == "22" else port)  # another port, another machine
-with open(far + ".tries", "a") as f:
-    f.write(sys.argv[-1] + "\n")
-if os.path.exists(T + "/down") or os.path.exists(far + ".down"):
-    print("ssh: connect to host x port 1: Connection refused", file=sys.stderr); sys.exit(255)
-if os.path.exists(far + ".drop") and "-M" not in sys.argv and sys.argv[-1] != "room":  # answers, then is gone
-    open(far + ".down", "w").close()
-    print("Connection closed by remote host", file=sys.stderr); sys.exit(255)
-control = [a.partition("=")[2] for a in sys.argv if a.startswith("ControlPath=")][0]
-if "-M" in sys.argv:
-    open(control, "w").close(); time.sleep(3600)
-for k in [k for k in os.environ if k.startswith("GIT_")]:
-    del os.environ[k]
-os.environ.update(HOME=far, SSH_ORIGINAL_COMMAND=sys.argv[-1])
-with open(T + "/calls", "a") as f:
-    f.write(f"{os.getpid()} {sys.argv[-1]}\n")
-os.execv(sys.executable, [sys.executable, os.environ["SERVE"]])
-"""
+SSH = (HERE / "fixtures/ssh.py").read_text()
 
 
 class Remote(unittest.TestCase):
@@ -753,12 +732,11 @@ class Remote(unittest.TestCase):
         self.assertIn("waking two: nothing else answers", r.stderr)
 
     def test_sends_take_turns_and_a_holder_that_dies_frees_its_turn(self):
-        hold = ("import importlib.util as u, sys, time\n"
-                "s = u.spec_from_file_location('client', sys.argv[1]); c = u.module_from_spec(s); s.loader.exec_module(c)\n"
-                "with c.turn():\n    print('in', flush=True)\n    time.sleep(float(sys.argv[2]))\n")
-
         def client(seconds):
-            p = subprocess.Popen([sys.executable, "-c", hold, str(HERE / "remote.py"), seconds], env=self.env | {"REMOTE_SENDS": "1"}, stdout=subprocess.PIPE, text=True)
+            p = subprocess.Popen(
+                [sys.executable, HERE / "fixtures/hold_turn.py", seconds],
+                env=self.env | {"REMOTE_SENDS": "1"}, stdout=subprocess.PIPE, text=True,
+            )
             self.procs.append(p)
             return p
 

@@ -1,0 +1,8 @@
+# Name, SHA-256, URL. For buildx and the static Docker CLI, which publish
+# no macOS checksum, the hashes are of the files downloaded on 2026-12-04.
+lima.tgz   b7af444bd8f91d3c307477e562f2cf3bd7595d62b9429185e4fa841563578cfc https://github.com/lima-vm/lima/releases/download/v2.3.0/lima-2.3.0-Darwin-arm64.tar.gz
+colima     980ad8bf61a4ca370243f4cb41401a61276dcd2c2502bee7b9b86f9250169f34 https://github.com/abiosoft/colima/releases/download/v0.10.3/colima-Darwin-arm64
+docker.tgz c4fc3a3afe720b76a23d499a8f43d5b9774a09f7b85f1af75d9005b32a7b2cf4 https://download.docker.com/mac/static/stable/aarch64/docker-29.10.1.tgz
+compose    775ddf9cfad37b21a29dd83707481d3806c2a83ed2139bc5f19543857d341d81 https://github.com/docker/compose/releases/download/v5.8.1/docker-compose-darwin-aarch64
+buildx     7a7f10602f0826d36b046e8db012b4cbfaa4ba56f9d2a5d374fe5bb7ae864fc4 https://github.com/docker/buildx/releases/download/v0.39.1/buildx-v0.39.1.darwin-arm64
+task.tgz   d6629cdfda5a490e4290e8cba9641c12fe50c7a821689462fc76a1b83ade4c82 https://github.com/go-task/task/releases/download/v3.55.0/task_darwin_arm64.tar.gz

@@ -105,7 +105,7 @@ for n in ssh-1; do
 done
 ```
 
-The same rules are kept in `nixos/cloudflared.yml`, which the connector is
+The same rules are kept in `nodes/n1/cloudflared.yml`, which the connector is
 started with (`--config`). The dashboard stays authoritative for a remotely
 managed tunnel, but the local file is what the connector serves between
 process start and the first remote push — without it, a restart is a 503
@@ -154,7 +154,7 @@ sudo systemctl status github-runner-nobinalo
 The runner appears at
 `https://github.com/organizations/nobinalo/settings/actions/runners` with
 labels `self-hosted`, `linux`, `x64`, plus `nixos` if you add it to
-`extraLabels` in `nixos/github-runner.nix`.
+`extraLabels` in `roles/ci-runner/default.nix`.
 
 > `k8swalski`'s workflow currently targets `ubuntu-latest`. To use this
 > runner, change `runs-on` to `[self-hosted, linux, x64]` and add the Rust,

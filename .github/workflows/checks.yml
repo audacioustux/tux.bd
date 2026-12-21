@@ -22,6 +22,7 @@ jobs:
       - run: task lint
       - run: task test
       - run: task spot:check
+      - run: task n9:check
 
   # What every worker's images are built from, on the machines they run on
   # (arm64): the Nix packages that images/Dockerfile copies out.
