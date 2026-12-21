@@ -1,71 +1,58 @@
-# Keeping agents working when the client disappears
+# Where OMP runs
 
-Design for review, 2026-12-20 UTC. **No deployment decision.** The owner wants development to continue without a home router, home power or the office laptop (n4). The cloud provider is AWS EC2. The monthly AWS envelope is **$200**, not $200 for one instance. A future office Mac mini could run independent assignments alongside EC2. Neither its arrival nor a second host is a prerequisite.
+**Disconnecting your laptop leaves the agent running. Losing the EC2 instance does not.**
 
-Start with [worker and workflow dependencies](workflows.md) and [capacity and cost](capacity.md). The [agents repository](https://github.com/audacioustux/agents) owns execution and the benchmark record (`docs/delivery/` in the companion proposal). [Delivery #104](https://github.com/audacioustux/agents/pull/104) is experimental. The [access inventory](../fabric.md) and [Spot investigation](../plan-stable-spot.md) are dated records, not inventories of running services.
+[Connect to n9](../../nodes/n9/README.md#use-and-recovery) · [Restore a backup](../../nodes/n9/README.md#workspace-backups) · [Run checks elsewhere](workflows.md)
 
-## Where the processes run
+## Stockholm · NixOS on ARM64 Spot
 
-**Test co-location first.** Keep each assignment, editor services, build outputs and ordinary verification on its agent's host. Heavy Rust projects change the question from how many agents fit to how many verified changes finish. The first pilot candidate is a 4-vCPU, 16 GiB Graviton On-Demand host. Compare one local build at a time with the same host plus intermittent verification. Keep the 16-core ARM64 Spot host as a challenger, not the initial home for interactive sessions. Neither is approved. See [regional evidence](regional-prices.md), [build and memory trials](resource-trials.md) and [terminal trials](terminal-trials.md).
+```mermaid
+flowchart TB
+    accTitle: How a developer reaches OMP on n9
+    accDescr: The client connects over private SSH to Zellij on n9. OMP runs tools locally, stores work on EBS and sends model requests to OmniRoute outside AWS.
+    client[Developer laptop] -->|SSH via EC2 endpoint| console[Zellij on n9]
+    console -->|hosts| agent[OMP on n9]
+    agent -->|runs locally| tools[Builds and tests]
+    agent -->|saves work| disk[(Encrypted EBS)]
+    agent -->|requests inference| gateway[OmniRoute · Contabo]
+```
 
-1. Your computer is the SSH client. The jumpbox, if used, is a client-side container on the MacBook, not an always-on server. On n9, Zellij holds one interactive OMP session per active project. Closing the client should not kill those processes.
-2. OMP starts local subagents and receives results directly. An optional managed batch runs as a local Bun process; neither path needs SSH between agents. Model requests leave n9 via OmniRoute. The owner confirms the gateway runs on Contabo, outside AWS and home. Both hosts still share this dependency. End-to-end reachability during a home outage remains untested.
-3. For an offloaded command, `remote` sends a snapshot to a verifier over SSH and returns output and status. GitHub independently assigns workflows to runners. Neither runs the interactive parent. An office Mac mini could later run independent OMP sessions exchanging commits via Git, not sharing live memory. The managed Linux runner is not validated on macOS.
+The client can be a terminal or a browser using an SSH forward. [Zellij Web](../../nodes/n9/host/workspace.nix) listens on `127.0.0.1:8082` only. **Keep the terminal, browser relay and DevTools private.** Use n9’s headless Chromium for routine checks. An approved iMac browser session still depends on the iMac and its connection.
 
-## Decisions and open questions
+The [network](../../nodes/n9/network.tf) admits SSH from the endpoint’s security group. The [host firewall](../../nodes/n9/host/imds.nft) blocks non-root access to instance metadata. Keep AWS administration, backup access and CI runner credentials out of the agent account.
 
-| Question | Position and reason | What would change it |
-|---|---|---|
-| Where should the agent live? | Proposed `n9`: one logical Linux agent host, independent of interactive clients. Compare local builds on Spot against non-preemptible EC2 plus offload. Lightsail trades EC2 image and role reuse for a bundle; non-AWS hosts are outside scope. | Spot only if the owner accepts the measured pause and recovery risk for actual savings. If even a short pause is unacceptable, a single Spot host fails by construction. |
-| What runs locally? | OMP owns reasoning and short-lived subagents. OmniRoute owns model routing. Run local checks only for trusted inputs in a secret-free environment where project policy permits; keep `remote` for special environments and overflow. | Retire a component only when its remaining contract is covered, including trust boundaries. |
-| What should survive a disconnect? | Use one server-side terminal multiplexer. Pilot [Zellij](https://zellij.dev/documentation/session-resurrection.html); tmux is a simpler alternative. Neither preserves running processes after host loss. | [Herdr Core](https://herdr.dev/core/) earns a trial if multiple live hosts need one inventory. [Herdr TUI's OMP integration](https://herdr.dev/docs/integrations#omp) documents session reopening, not proof of Core replay or migration. Don't nest multiplexers. |
-| What should survive a dead worker? | First prove same-host recovery. SQS could redistribute independent assignments, not a live conversation. GitHub Actions already handles repository automation. | Require a cross-host workload that fails the simpler alternatives and passes the duplicate-delivery tests. No new queue, database, dashboard or scheduler by default. |
-| Retire n7 and n8? | Not yet. Consolidation removes duplicated caches but couples failure of all agents, builds and workflows. A privileged lane is not ordinary overflow. | Measured overlap, isolation, recovery and budget must all pass. A smaller host with occasional overflow is a valid outcome. |
+## What survives a failure?
 
-Give a future office Mac mini whole assignments with local builds and its own checkout. Prefer project affinity over moving a live task. Exchange immutable commits through Git and recheck the combined revision on the required platform. Use `remote` for overflow, different architectures or specialized environments. Neither host should need the other to start. Limit aggregate Cargo jobs across workspaces, not just the number of agents: each compiler invocation can otherwise assume it owns the machine.
+```mermaid
+flowchart TB
+    accTitle: Two recovery paths for n9
+    accDescr: Auto Scaling seeks capacity in the same zone. If a replacement launches, it checks the original disk before starting services. A snapshot restore ends at offline inspection.
+    host[Spot interruption] -->|Auto Scaling| launch{Host launched?}
+    launch -->|No| wait[Check group activity]
+    launch -->|Yes| check{Disk verified?}
+    check -->|Yes| open[Start workspace services]
+    check -->|No| stop[Keep services offline]
+    disk[Disk or zone loss] -->|restore snapshot| copy[Isolated copy]
+    copy -->|verify files| inspect[Inspect offline]
+```
 
-## Pre-execution review: what changes the decision?
+| Failure | Operator action |
+| --- | --- |
+| Client or tunnel dropped | Reconnect to the live Zellij session. Don’t start a second job. |
+| Model gateway unavailable | Check connectivity and credentials. Switching models on the same gateway won’t fix an outage. |
+| Instance lost | [Auto Scaling](../../nodes/n9/group.tf) needs capacity in the same zone at or below $0.14/h. After [disk verification](../../nodes/n9/host/volume.sh), a configured profile reopens the `n9` conversation, not every pane. |
+| Disk or zone lost | Apply `running=false`. Confirm the old host and attachment are gone. Never force-detach. [Restore an isolated copy](../../nodes/n9/README.md#workspace-backups) and inspect it offline. |
 
-A small persistent host avoids making every interactive session depend on replacement capacity and replay safety. **Co-location does not require placing the parent on Spot.** Keep the first trial local by default. Launch only explicitly repeat-safe work on disposable capacity. For a sustained heavy project, also compare assigning an entire independent batch to a large Spot worker with warm local caches. It must preserve reviewed output outside the disposable host before the parent credits it. No arbitrary automatic retries.
+A restored disk has a new ID but the old marker and credentials. Boot rejects that mismatch. Using the copy requires an explicit infrastructure change and credential rotation. There is no automatic zone failover.
 
-- Before spending, reconcile account costs and retained storage. In a 744-hour month the 4-core example with 220 GiB of old disks, 266 GiB of host storage, one address, $27 of allowances and uniform 15% tax leaves less than $8 after a $20 reserve. The $15 worker allowance must cover actual offload or be repriced. Do not assume it also funds a second permanent host.
-- Before offloading, reconcile `REMOTE_HEAD`, remove n4 from the pilot route and prove the verifier can be reached without home. If the sleeping worker cannot wake without operator assistance, queue explicitly for the operator or stay local. Keep kernel-capable lanes off the agent route. Use an uncredentialed, resource-limited build account for trusted build scripts, proc macros and dependency installs. Untrusted revisions still need separate isolation. Keep ignored secrets out of the source tree; workspace copies can include ignored files.
-- First test model access and renewal without home or office, including route mismatch refusal. Use a disposable browser profile for ordinary checks; authenticated access needs a separate user-approved session. Never count an unavailable browser as a pass.
-- Compare verified changes per hour and cost per verified change on the same real Rust revision with identical gates, cache states and review requirements. Include retries, queue delay, transfer and interrupted work. If the small machine misses the agreed throughput floor, test the large worker before moving the parent. A larger primary host must meet both the downtime and spending limits. A low price alone is insufficient.
-- No queue pilot, new terminal layer, ZRAM tuning, HP migration or automatic fallback on the critical path. Reopen each separately against a measured need. A future office machine adds capacity, not automatic failover.
+Before resuming, compare dirty files, running jobs and the destination’s history. If a push or deploy may have succeeded, **check the destination before retrying**. A transcript records intent, not the outcome.
 
-## What counts as downtime
+[Daily snapshots](../../nodes/n9/backup.tf) cover the 128 GiB workspace, including credentials, not the disposable root disk. The policy keeps seven. Manual snapshots stay until deleted. An isolated restore verifies files, not automatic failover or the age of missing writes.
 
-The owner accepts up to **30 cumulative minutes per day**, not 30 minutes per interruption. For a pilot, measure the union of intervals from lost host service until all affected eligible sessions show correct progress, splitting intervals at UTC midnight. Include capacity waits, fencing, disk checks and operator delays. Use a periodic read-only canary when idle. Count gateway outages inside the daily objective, including when the host is healthy; report their contribution separately without double-counting overlap. Track interactive access outages separately if agents keep working. Preserve failures and censored trials, not just successful restarts.
+## What still needs proof
 
-Proposed secondary targets: median recovery within 5 minutes, p95 within 10, at most 5% of agent execution time wasted redoing interrupted work, and no operator intervention for ordinary safe recoveries. Record lost build time separately. Zero duplicate mutations, lost durable completions or false passes. These are **not observed service levels**. The supervised takeover below does not meet the unattended target. If manual fencing is required for ordinary failures, keep the parent on On-Demand rather than assume automatic Spot recovery.
+- **Availability.** One zone, one writer, no automatic On-Demand fallback. Measure from loss of service to useful progress, including capacity waits, operator time and gateway outages. Count overlaps once, split at UTC midnight. The target is at most 30 minutes per day, not per interruption. Client-only outages count separately.
+- **Replacement.** [Terminal trials](terminal-trials.md) don’t prove what `omp --session-id` does after a tool loses its reply. Rehearse sudden loss during a disposable write. Check for missing or duplicate effects, then verify the disk, session ID, dirty files, metadata denial, private listeners and model access.
+- **Capacity.** The $200 monthly budget covers the whole AWS account. The Spot ceiling is not a spending cap. Compare [costs](capacity.md), [regional history](regional-prices.md) and [build pressure](resource-trials.md) before changing capacity. Keep n7 and n8 until the [workflow checks](workflows.md) pass.
 
-## Proposed operation and failure boundaries
-
-For the first comparison use one On-Demand instance, not a replacement group. Verify [EC2 automatic recovery](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-instance-recover.html) eligibility. It addresses underlying system failures, not an unhealthy application or an instance-only failure. Success resembles an unexpected reboot: RAM and active sessions are lost. Alert externally on stalled useful progress and on gateway failure; no silent model substitution. If the gateway alone exceeds the allowance, fix that dependency first.
-
-**Safety wins over uptime.** A wait for an operator still counts as downtime; missing the limit fails the trial, never authorizes replay. No production migration without a priced rollback route. It need not be a second always-running host: demonstrate a timed, isolated restore onto temporary approved capacity, including credential fencing, data age and cost, or stay on the existing setup. Optional HP jobs must be delay-tolerant and never gate essential progress.
-
-Connect through Cloudflare Access and SSH to a server-side terminal. Keep access separate from execution. Verify from a non-LAN client without a home proxy; the jumpbox is not n4. Test model calls, DNS, authentication renewal, source access, secrets retrieval and essential verification from the cloud with home and office disconnected. A remote browser on the iMac can still disappear: label browser-dependent tasks blocked, never verified. A surviving terminal is not evidence that OmniRoute is reachable.
-
-Rebuild the OS from a reviewed, pinned NixOS image. Keep the Git common directories, dirty workspaces, private refs, delivery database, patches, transcripts and terminal layouts together on encrypted persistent storage at stable paths. Keep bootstrap credentials outside the image and task text; restrict access to host identity, backups and session data. Use narrowly scoped instance permissions, deny jobs access to metadata and separate workflow credentials. A hop limit alone does not isolate native host processes. Test with an unprivileged probe, not production secrets. Restore backups into an isolated environment with network publication disabled; rotate or invalidate cloned identities before reconnecting.
-
-Separate bootstrap, recovery and publication authority from the worker. A worker must not be able to assume those roles, change infrastructure or read backups. If boot attaches the disk through an instance role, deny agent users access to metadata and cached bootstrap credentials before starting them; verify denial after reboot. For the baseline the operator wakes approved verifiers from a separate trusted account; the agent's `remote` pool addresses already-running workers without wake credentials. If unattended checks need wake, that baseline fails until a separately authorized mechanism is proven. Auto Scaling may boot a replacement, but **agent startup stays blocked** until the recovery operator confirms the prior host's external and storage access is revoked or expired. No unattended takeover is assumed. Reconcile outstanding jobs against their destinations. In the pilot test stale credentials and a snapshot older than a completed publication: require denied writes and no second publication.
-
-The existing [Spot group](../../roles/spot/group.tf) is **not** an always-on template. `remote` wakes it from zero. Guest idle handling, CloudWatch scale-down, and [self-termination](../../roles/spot/spot-end.sh) can lower desired capacity. [Volume setup](../../roles/spot/unit-volume.sh) waits for the old attachment and can end the machine after ten minutes without its disk. EC2 health does not prove that the correct volume is mounted or an agent can start. Do not copy these policies to n9 unchanged.
-
-Only for a later Spot-parent comparison, require one desired host and one writer. On [interruption notice](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/spot-instance-termination-notices.html), stop admission and flush durable state if possible. The [existing poller](../../roles/spot/reclaim.sh) holds remote slots, not OMP. Test sudden loss without notice too. Let Auto Scaling replace the instance; don't use Lambda to duplicate that function. Wait for the previous owner to be gone and verify the volume ID, mount and state before starting services. Refuse an empty mount, disputed ownership or wrong disk. No forced detach. Avoid proactive overlap while a single volume binds the host to one zone. For zone loss, recover separately from a tested snapshot with the old writer fenced off.
-
-Reattach live sessions. After host loss, inspect interrupted mutations and managed jobs before execution. Never force-run every resurrected pane. Native OMP `--restore` can replay tools; it is **not** the recovery path for isolated delivery claims. A CloudWatch alarm and operator response come before any automatic On-Demand switch. Consider a bounded external watchdog only if real capacity stalls justify it; require a single active owner, spend limits and a drill for delayed Spot arrival. Don't evict working agents to chase a lower price.
-
-## Validation and rollback order
-
-The operator records inputs, build IDs, environment, timings, outputs and failures privately. The owner accepts the trade-offs before purchases or retirement. These are experiments, not authorization.
-
-1. **H — local recovery.** The [local OMP trials](https://github.com/audacioustux/agents/pull/106) cover process loss, not replacement. Complete the remaining H cases before relying on replay. Compare SSH loss with process death; repeat with a persisted terminal layout, multiple sessions and an interrupted external effect. No duplicate mutations, cross-session resumes or false passes. If ambiguous, hold for inspection. Measure ZRAM separately.
-2. **I — distribution, only if needed.** Compare a repository workflow and Relay with the assignment protocol on disposable fixtures without n4. Any cloud queue, storage or paid test needs prior owner approval and a time-boxed allowance within the account envelope. A worker that loses ownership must not overwrite the winner. Skip this phase if one host suffices.
-3. **J — economics.** Use the capacity worksheet. Agree maximum outage, maximum age of recoverable work and fallback spend **before** a pilot. If unset, no K pilot. Price the overlap period and agree its duration and cap separately.
-4. **K — separately authorized pilot.** Test the smallest eligible On-Demand host with clients offline, including an unclean restart and isolated snapshot restore. No startup command should replay an interrupted session. Test warning, abrupt termination, volume contention and exhausted capacity only for the later Spot option. Measure loss-to-first-useful-agent-result, not boot time, and the age of missing writes against a known sequence. Record all trials and the worst case against the agreed limits. Alert from outside the host on missing progress; demonstrate receipt without home power. A stuck boot or inaccessible gateway fails the drill.
-5. **L — migrate one trusted project.** Name an authorized rollback host independent of home and n4 first; if none exists, do not cut over. Drain the old owner, preserve a restore point, switch one route and verify a known candidate end to end. On a missed gate, stop new admission, fence n9's storage and external authority, reconcile effects and transfer the latest verified state back to the prior trusted host before reopening. Never start both copies. Keep rollback capacity in the budget. Retire workers and delete retained disks only with separate approval after the [workflow checks](workflows.md).
-
-Before adding anything, name the observed failure, the simpler alternative that failed, the new operator burden and failure modes, the test that would justify keeping it, and how to remove it. In particular, a cheap queue request is not evidence that maintaining a distributed recovery protocol is cheap.
+**Proposals, not deployed:** [team access](access.md) and a second execution host. A future Mac mini could take independent assignments and exchange Git revisions, not live processes. See the [OMP delivery proposal](https://github.com/audacioustux/agents/pull/106) for when a queue would help.

@@ -1,6 +1,6 @@
 # Fabric: hosts, tunnels and access
 
-For the proposed move off laptop-dependent execution, see the [agent platform design](agent-platform/README.md). The inventory below is historical.
+For the current development host, see [where OMP runs](agent-platform/README.md). The inventory below is historical.
 
 Status (2026-11-30): phase 1 done. ssh-3 and ssh-5 are set up in the dashboard
 and wait for their tokens. ssh-4 is built and tested, and waits to be started on

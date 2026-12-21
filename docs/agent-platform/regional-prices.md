@@ -1,6 +1,6 @@
-# Which region deserves a pilot?
+# Regional Spot prices, December 20, 2026
 
-**Screen, 2026-12-20 UTC. No launch or purchase.** Prefer ARM64 for compatibility with the current Linux worker images. Investigate Hyderabad first, Stockholm second. Do not select either from the cheapest price. The [capacity worksheet](capacity.md) remains the Mumbai baseline, not a deployment choice.
+This comparison predates [n9 in Stockholm](README.md). Hyderabad had low advertised prices but no usable history in the sample below. The [capacity worksheet](capacity.md) uses Mumbai as a baseline. None of these prices guarantees capacity.
 
 ## What the rates mean
 
@@ -34,7 +34,7 @@ The same 90-day query for Mumbai returned `m6g.4xlarge` means of $0.1950, $0.196
 
 Stockholm r6g.4xlarge at the displayed 90-day means models $132.68–157.53 including 15%, before overlap. The cheapest series was flat even across 90 days: verify freshness against AWS before relying on it. At the highest zone's sampled 90-day p95 ($0.1594/h), holding that price a month with old disks would cost $217.71. This stress scenario is not a percentile of monthly bills. Even Mumbai's cheapest 90-day m6g.4xlarge mean ($0.1950/h) models $226.85 before overlap.
 
-## What blocks a purchase
+## Limits of the original comparison
 
 The available AWS SSO sessions had expired. No account bill, tax status, opt-in region status, quota, AZ offering or placement score was verified. The retrieved [advisor dataset](https://spot-bid-advisor.s3.amazonaws.com/spot-advisor-data.json) was dated March 20; reject it as a current estimate. [Interruption bands](https://aws.amazon.com/ec2/spot/instance-advisor/) are historical aggregates, not minutes of downtime. Neither a low price nor an unchanged price establishes a low interruption rate.
 

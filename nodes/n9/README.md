@@ -1,5 +1,7 @@
 # n9 · Stockholm OMP host
 
+[Architecture and failure paths](../../docs/agent-platform/README.md) · [Worker and CI routing](../../docs/agent-platform/workflows.md)
+
 One replaceable ARM64 Spot machine, one encrypted workspace disk. The client can leave; Zellij and OMP run on n9. A replacement opens the same saved console session, **not** the old processes. Reconcile interrupted work before issuing another command. This is a trusted development host, not a runner for arbitrary pull requests.
 
 | Owner | Scope |

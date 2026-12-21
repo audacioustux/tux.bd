@@ -1,6 +1,6 @@
 # What survives a terminal disconnect?
 
-**Local trial, 2026-12-20 UTC · Zellij 0.43.1, OMP 19.8.6.** Reattaching to a live server preserved the running programs and interactive input. After server death, even a saved layout with the correct commands gave us **new processes**, not the old work. In one common layout the command did not come back at all. For the [agent host proposal](README.md), keep the project, working directory and OMP session identity independently of Zellij.
+**Local trial, 2026-12-20 UTC · Zellij 0.43.1, OMP 19.8.6.** Reattaching to a live server preserved the running programs and interactive input. After server death, even a saved layout with the correct commands gave us **new processes**, not the old work. In one common layout the command did not come back at all. Keep the project, working directory and OMP session identity independently of Zellij. [n9 disables layout serialization](../../nodes/n9/host/n9.kdl).
 
 ## Client loss versus server loss
 

@@ -1,4 +1,6 @@
-# What fits the AWS envelope?
+# Capacity worksheet: Mumbai alternatives
+
+**Historical comparison, December 20, 2026.** The [Stockholm host](../../nodes/n9/README.md#before-spending) uses different disks and a different Spot ceiling. Don’t use these estimates as its bill.
 
 [Platform decision](README.md) · Estimates, not a quote or a bill. Reprice before purchase. The [Spot role](../../roles/spot/main.tf) still defaults to a $75 budget, not the owner's new $200 planning limit. Neither alerts nor a relative Spot price filter cap an AWS invoice.
 
@@ -32,7 +34,7 @@ Formula: `730 × hourly + 266 × 0.0912 + 730 × 0.005 + 27`. The **zero-tax, no
 2. Quote a small On-Demand agent host plus intermittent verification first, then 8-core Spot (32–64 GiB) and 16-core Spot (64–128 GiB). For burstable hosts include surplus CPU credits. Compare Mumbai with alternatives only after checking gateway latency, data location, access and transfer. Obtain [price history](https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_DescribeSpotPriceHistory.html) by AZ and eligible type over 30–90 days, weight prices by time including the rate at the window start, and report missing pools. Record placement and actual replacement attempts separately. A single gp3 volume cannot follow a cheaper pool across zones.
 3. Compare typical and stressed full-month costs. Substitute fallback hours at the fallback rate; count overlapping hosts separately. Bound fallback duration and extra launches. Alert the owner on forecast overspend, stop discretionary starts and agree what happens at the limit before enabling unattended recovery. Reject a design if the stressed account total exceeds $200 or if recovery misses agreed limits. Avoid long-term purchase commitments while the future office host remains undecided.
 
-Before K, record owner-approved thresholds alongside the trial plan. Unset means no pilot for that option, not implicit acceptance.
+Agree on thresholds before a new pilot. An unset limit is not approval.
 
 | Decision | Required thresholds and observations |
 |---|---|
