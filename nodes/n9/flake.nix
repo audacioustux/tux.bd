@@ -4,7 +4,7 @@
 
   outputs = { nixpkgs, ... }: {
     nixosConfigurations.n9 = nixpkgs.lib.nixosSystem {
-      modules = [ ./configuration.nix { nixpkgs.hostPlatform = "aarch64-linux"; } ];
+      modules = [ ./host/configuration.nix { nixpkgs.hostPlatform = "aarch64-linux"; } ];
     };
   };
 }

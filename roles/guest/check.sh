@@ -24,14 +24,26 @@ while t=$(missing) && [ -n "$t" ]; do
 done
 run() { docker compose exec -T devbox sh -c "$1" 2>/dev/null; }
 fail=0
-ok() { if [ "$2" = "$3" ]; then echo "PASS  $1"; else echo "FAIL  $1 (got: $2)"; fail=1; fi; }
+ok() {
+  if [ "$2" = "$3" ]; then
+    echo "PASS  $1"
+  else
+    echo "FAIL  $1 (got: $2)"
+    fail=1
+  fi
+}
 ok "runs as the developer, not root" "$(run 'id -u')" 1000
 ok "no capabilities, even if root were reached" "$(run "grep -c '^Cap.*0000000000000000$' /proc/self/status")" 5
 ok "cannot gain privileges" "$(run "awk '/NoNewPrivs/{print \$2}' /proc/self/status")" 1
 ok "system is read-only" "$(run 'touch /etc/x 2>/dev/null && echo writable || echo readonly')" readonly
 ok "cannot make namespaces" "$(run 'unshare -U true 2>/dev/null && echo yes || echo no')" no
-# shellcheck disable=SC2016 # $l is the devbox's, not this shell's
-ok "programs start with a clean environment" "$(run 'for l in /lib/ld-linux-aarch64.so.1 /lib64/ld-linux-x86-64.so.2; do [ -e $l ] && env -i $l --version >/dev/null 2>&1; done; test -e /run/current-system/sw/share/nix-ld/lib/ld.so && echo yes')" yes
+# shellcheck disable=SC2016 # $loader is the devbox's, not this shell's
+ok "programs start with a clean environment" "$(run '
+  for loader in /lib/ld-linux-aarch64.so.1 /lib64/ld-linux-x86-64.so.2; do
+    [ -e "$loader" ] && env -i "$loader" --version >/dev/null 2>&1
+  done
+  test -e /run/current-system/sw/share/nix-ld/lib/ld.so && echo yes
+')" yes
 ok "no Docker socket" "$(run 'test -e /var/run/docker.sock && echo present || echo none')" none
 ok "no Mac folders" "$(run "grep -c -E ' (virtiofs|9p|fuse[^ ]*) ' /proc/mounts")" 0
 ok "no tunnel token" "$(run 'test -e /token && echo present || echo none')" none
@@ -58,7 +70,10 @@ for t in "host.docker.internal 22" "host.orb.internal 22" "192.168.31.1 80" "192
 done
 P="curl -s -o /dev/null --max-time 20 -x http://proxy:3128 -w %{http_code}:%{http_connect}"
 ok "proxy reaches the public internet" "$(run "$P https://github.com")" 200:200
-for u in https://192.168.31.1 https://192.168.31.169 https://10.0.0.1 https://169.254.169.254 https://127.0.0.1 https://host.docker.internal https://host.orb.internal https://proxy 'https://[::ffff:192.168.31.1]' 'https://[::1]'; do
+for u in https://192.168.31.1 https://192.168.31.169 https://10.0.0.1 \
+         https://169.254.169.254 https://127.0.0.1 \
+         https://host.docker.internal https://host.orb.internal https://proxy \
+         'https://[::ffff:192.168.31.1]' 'https://[::1]'; do
   ok "proxy refuses $u" "$(run "$P $u")" 000:403
 done
 ok "proxy refuses other ports" "$(run "$P https://github.com:22")" 000:403

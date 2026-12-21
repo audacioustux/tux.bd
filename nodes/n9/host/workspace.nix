@@ -14,16 +14,8 @@ let
   # OMP passes container flags even on a host with user namespaces.
   browser = pkgs.writeShellApplication {
     name = "chromium";
-    text = ''
-      args=()
-      for arg do
-        case $arg in
-          --no-sandbox|--disable-setuid-sandbox) ;;
-          *) args+=("$arg") ;;
-        esac
-      done
-      exec ${lib.getExe pkgs.chromium} "''${args[@]}"
-    '';
+    text = builtins.replaceStrings [ "@chromium@" ] [ (lib.getExe pkgs.chromium) ]
+      (builtins.readFile ./chromium.sh);
   };
 
   # Give the system services the same environment as an SSH login, but
@@ -60,12 +52,7 @@ in
   environment.sessionVariables = {
     PUPPETEER_EXECUTABLE_PATH = lib.getExe browser;
     ZELLIJ_SOCKET_DIR = "/run/zellij-$USER";
-    ZELLIJ_CONFIG_FILE = pkgs.writeText "n9.kdl" ''
-      web_sharing "on"
-      session_serialization false
-      show_release_notes false
-      show_startup_tips false
-    '';
+    ZELLIJ_CONFIG_FILE = "${./n9.kdl}";
   };
   systemd.tmpfiles.rules = [ "d /run/zellij-dev 0700 dev dev -" ];
 

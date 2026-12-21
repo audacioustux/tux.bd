@@ -4,11 +4,11 @@ One replaceable ARM64 Spot machine, one encrypted workspace disk. The client can
 
 | Owner | Scope |
 |---|---|
-| `flake.nix`, `configuration.nix` | Pinned ARM64 OS, SSH and metadata firewall |
-| `volume.sh`, `workspace.nix` | Disk verification, developer tools, sandboxed Chromium and console services |
+| `flake.nix`, `host/` | ARM64 OS, SSH, metadata firewall, disk verification, browser and console |
 | `image.sh`, `image-data.sh` | A private AMI built from a reviewed commit, without a workspace or credentials |
 | `network.tf`, `volume.tf`, `group.tf` | Private SSH, disk and attachment role, launch template and one Spot group |
-| `n9.sh`, `initialize.sh`, `profile.sh` | Operator access, first format and first profile, never part of boot |
+| `n9.sh`, `provision.sh`, `access.sh` | Operator commands, AWS preflight and private SSH |
+| `initialize.sh`, `profile/` | First format and first profile, never part of boot |
 
 This is a **new host**, not an import of the Ubuntu pilot. Never use the pilot disk: its external deletion schedule is independent of OpenTofu. Never reuse the Mumbai [worker](../../roles/spot/README.md) state. The only optional shared resource is an existing EC2 Instance Connect Endpoint (EICE); n9 neither changes nor owns it.
 

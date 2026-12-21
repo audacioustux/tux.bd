@@ -1,0 +1,17 @@
+http://:@port@ {
+@bind@
+  @denied header_regexp Host `@deniedHost@`
+  @dev header_regexp @id@ Host `@devHost@`
+  handle @denied {
+    respond 404
+  }
+  handle @dev {
+    reverse_proxy 127.0.0.1:{re.@id@.1} {
+      header_up Host localhost:{re.@id@.1}
+      header_up X-Forwarded-Proto https
+    }
+  }
+  handle {
+    respond 404
+  }
+}

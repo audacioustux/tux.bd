@@ -33,9 +33,9 @@
     #   datasets."rpool/safe/dev/home".mountpoint = "/home/dev";
     # };
 
-    # Off-machine ZFS backup. See backup.nix. Devboxes add their own datasets.
+    # Off-machine ZFS backup. See ../../roles/backup-sender. Devboxes add their own datasets.
     # Requires /var/lib/syncoid/backup_ed25519 here and the receiving account
-    # there (imac/setup-backup-receiver.sh).
+    # there (../../roles/backup-target/setup-ubuntu.sh).
     backup = {
       enable = true;
       host = "192.168.31.220"; # the iMac

@@ -1,6 +1,6 @@
 # A devbox's root filesystem: a login and work environment for one
 # ordinary user. See ../../roles/guest/README.md.
-{ lib, pkgs, runCommand, buildEnv, closureInfo, writeText, writeShellScript, pkgsStatic }:
+{ lib, pkgs, runCommand, buildEnv, closureInfo, pkgsStatic }:
 
 let
   # What every shell has. Projects bring the rest: a flake (direnv), or mise.
@@ -24,12 +24,14 @@ let
   # Prebuilt programs (Bun, mise's tools) expect a standard Linux loader; nix-ld
   # provides it. Its libraries are where it looks without any environment, so a
   # program started with a clean one works too.
-  ldLibraries = pkgs.runCommand "nix-ld-libraries" { } ''
+  libraryDirs = lib.concatMapStringsSep " " (p: "${lib.getLib p}/lib")
+    (with pkgs; [ stdenv.cc.cc zlib openssl ]);
+  ldLibraries = runCommand "nix-ld-libraries" { } ''
     mkdir -p $out/lib
-    for d in ${lib.concatStringsSep " " (map (p: "${lib.getLib p}/lib") (with pkgs; [ stdenv.cc.cc zlib openssl ]))}; do
+    for d in ${libraryDirs}; do
       for f in $d/*.so*; do ln -sf $f $out/lib/; done
     done
-    ln -s ${lib.fileContents "${pkgs.stdenv.cc}/nix-support/dynamic-linker"} $out/lib/ld.so
+    ln -s ${pkgs.stdenv.cc.bintools.dynamicLinker} $out/lib/ld.so
   '';
   # Fonts for headless browsers: with none, fontconfig finds nothing and Chromium
   # aborts on any page with a <select> (2026-12-09). DejaVu, and Noto (its Sans
@@ -54,36 +56,20 @@ let
     PATH = "/home/vscode/.local/bin:/home/vscode/.nix-profile/bin:/bin";
   };
 
-  sshd = writeText "sshd_config" ''
-    Port 2222
-    HostKey /home/vscode/.devbox/ssh_host_ed25519_key
-    PidFile none
-    AllowUsers vscode
-    AuthorizedKeysFile /etc/devbox/authorized_keys
-    # the store's files are owned by this same user, not root
-    StrictModes no
-    PasswordAuthentication no
-    KbdInteractiveAuthentication no
-    PermitRootLogin no
-    # A login box, not a way into its networks.
-    DisableForwarding yes
-    # notice a caller that vanished, so that what it started stops
-    ClientAliveInterval 30
-    Subsystem sftp internal-sftp
-    SetEnv ${lib.concatStringsSep " " (lib.mapAttrsToList (n: v: "${n}=${v}") variables)}
-  '';
-
-  # sshd runs as the developer, so it can log in this user and nobody else.
-  entrypoint = writeShellScript "devbox-entrypoint" ''
-    set -eu
-    export PATH=${env}/bin HOME=/home/vscode
-    key=$HOME/.devbox/ssh_host_ed25519_key
-    if [ ! -f "$key" ]; then
-      mkdir -p -m 700 "$HOME/.devbox"
-      ssh-keygen -q -t ed25519 -N "" -f "$key"
-    fi
-    exec ${pkgs.openssh}/bin/sshd -D -e -f ${sshd}
-  '';
+  sshd = pkgs.replaceVars ./sshd_config {
+    environment = lib.concatStringsSep " " (lib.mapAttrsToList (n: v: "${n}=${v}") variables);
+  };
+  entrypoint = pkgs.replaceVarsWith {
+    name = "devbox-entrypoint";
+    src = ./entrypoint.sh;
+    isExecutable = true;
+    postCheck = ''${pkgs.stdenv.shellDryRun} "$target"'';
+    replacements = {
+      shell = pkgs.runtimeShell;
+      inherit (pkgs) openssh;
+      inherit env sshd;
+    };
+  };
 
   # The whole system as one store path, so one garbage-collector root keeps it.
   system = runCommand "devbox-system" { } ''
@@ -113,35 +99,11 @@ runCommand "devbox-image" { } ''
   ln -s ${system}/ca-bundle.crt $out/etc/ssl/certs/ca-bundle.crt
   ln -s ${system}/ca-bundle.crt $out/etc/ssl/certs/ca-certificates.crt
 
-  cat > $out/etc/passwd <<'E'
-  root:x:0:0:root:/root:/bin/sh
-  nobody:x:65534:65534:nobody:/:/bin/false
-  vscode:x:1000:1000:developer:/home/vscode:/bin/zsh
-  E
-  cat > $out/etc/group <<'E'
-  root:x:0:
-  tty:x:5:
-  nobody:x:65534:
-  vscode:x:1000:
-  E
-  sed -i 's/^ *//' $out/etc/passwd $out/etc/group
+  cp ${./passwd} $out/etc/passwd
+  cp ${./group} $out/etc/group
+  cp ${./nix.conf} $out/etc/nix/nix.conf
   echo 'hosts: files dns' > $out/etc/nsswitch.conf
-  cat > $out/etc/nix/nix.conf <<'E'
-  experimental-features = nix-command flakes
-  # One user, no privileges: no build users and no build sandbox.
-  build-users-group =
-  sandbox = false
-  filter-syscalls = false
-  max-jobs = 4
-  # The store collects itself when the disk runs low, from 5 GiB free back to 15:
-  # a worker's store grows with every project's shells and is never collected
-  # otherwise (n8's reached 29 GB and filled its disk, 2026-12-08). Profiles are
-  # roots, so the tools in them stay; a project's shell is fetched again if needed.
-  min-free = 5368709120
-  max-free = 16106127360
-  E
-  sed -i 's/^ *//' $out/etc/nix/nix.conf
-  # Login shells reset PATH; put it back for every zsh, and load direnv.
+  # Login shells reset PATH; put it back for every zsh.
   echo 'export PATH=${variables.PATH}' > $out/etc/zshenv
   cp $out/etc/zshenv $out/etc/profile
   cp ${./authorized_keys} $out/etc/devbox/authorized_keys

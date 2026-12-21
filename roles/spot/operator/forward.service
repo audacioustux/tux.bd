@@ -1,0 +1,10 @@
+# The path `remote` takes to @name@, on a spot unit (tux.bd roles/spot): written by spot.sh place.
+[Unit]
+Description=@name@'s ssh, through Cloudflare, on 127.0.0.1:@port@
+[Service]
+EnvironmentFile=%h/.ssh/pool-access.env
+ExecStart=/run/current-system/sw/bin/cloudflared access tcp --hostname @hostname@ --url 127.0.0.1:@port@
+Restart=always
+RestartSec=10
+[Install]
+WantedBy=default.target

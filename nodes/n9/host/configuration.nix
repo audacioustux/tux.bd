@@ -39,14 +39,7 @@
     enable = true;
     tables.imds = {
       family = "inet";
-      content = ''
-        chain output {
-          type filter hook output priority filter; policy accept;
-          meta skuid 0 accept
-          ip daddr 169.254.169.254 reject
-          ip6 daddr fd00:ec2::254 reject
-        }
-      '';
+      content = builtins.readFile ./imds.nft;
     };
   };
   systemd.services.nftables.serviceConfig.ExecStop = lib.mkForce [ ];
