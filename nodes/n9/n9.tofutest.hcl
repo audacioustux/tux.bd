@@ -16,6 +16,11 @@ mock_provider "aws" {
   }
 }
 
+override_resource {
+  target = aws_iam_role.backup
+  values = { arn = "arn:aws:iam::123456789012:role/n9-workspace-backup" }
+}
+
 variables {
   account_id = "123456789012"
   admin_key  = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINdamAGCsQq31Uv+08lkwHOg7hcvPaEmI0KBA2jy0Wca"
@@ -32,6 +37,17 @@ run "provision_without_starting" {
       output.connection.volume == "vol-0123456789abcdef0"
     )
     error_message = "Provision the encrypted disk while stopped; send only its ID to the guest."
+  }
+
+  assert {
+    condition = (
+      aws_dlm_lifecycle_policy.workspace.state == "ENABLED" &&
+      aws_dlm_lifecycle_policy.workspace.policy_details[0].resource_types == tolist(["VOLUME"]) &&
+      aws_dlm_lifecycle_policy.workspace.policy_details[0].target_tags == tomap({ Name = "n9-data" }) &&
+      aws_ebs_volume.data.tags["Name"] == "n9-data" &&
+      alltrue([for t in aws_launch_template.n9.tag_specifications : t.tags["Name"] != "n9-data" if t.resource_type == "volume"])
+    )
+    error_message = "Protect the workspace even when stopped, without matching disposable root disks."
   }
 
   assert {
@@ -58,6 +74,16 @@ run "start_via_existing_endpoint" {
       aws_vpc_security_group_ingress_rule.ssh.referenced_security_group_id == var.existing_endpoint.security_group_id
     )
     error_message = "Reuse the selected endpoint without creating another or editing its egress."
+  }
+
+  assert {
+    condition = (
+      aws_dlm_lifecycle_policy.workspace.state == "ENABLED" &&
+      length(aws_dlm_lifecycle_policy.workspace.policy_details[0].schedule) == 1 &&
+      aws_dlm_lifecycle_policy.workspace.policy_details[0].schedule[0].create_rule[0].interval == 24 &&
+      aws_dlm_lifecycle_policy.workspace.policy_details[0].schedule[0].retain_rule[0].count == 7
+    )
+    error_message = "Starting n9 must preserve daily backups with seven recovery points."
   }
 
   assert {
