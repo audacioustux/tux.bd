@@ -53,6 +53,8 @@ task n9:apply
 4. Check the disk ID against the apply output, then run `task n9:initialize` once. It requires the exact ID and refuses a mounted device, partitions or signatures. If interrupted after formatting, inspect the disk as root; never wipe it to make a retry pass.
 5. Prepare a dedicated capped OmniRoute key at `$cfg/omni.tux.bd.key` (mode 0600). Review the local `~/.omp/agent/{config,models}.yml` and `~/.agents/skills` first. Run `task n9:profile` once. It installs the selected preferences and skills as `dev`, fixes the endpoint to `omni.tux.bd`, disables auto-update and personal browser use by default, and sets a $0.25 session guard, not a gateway spending limit. It does not transfer login databases, session history, project files or Git credentials. Choose project access and any optional delivery tooling separately.
 
+The profile keeps OmniRoute fallbacks only. It copies the operator's advisor settings but uses the reviewed `profile/WATCHDOG.yml`, not a personal watchdog. With the advisor enabled, the Engineering reviewer follows the advisor role, inspects the main session every five turns and has read-only tools. Check `/advisor status` for usage. A project can add its own watchdogs. Existing hosts need a separate settings update; don't rerun `profile`.
+
 ## Use and recovery
 
 - `task n9:status` checks the mount, OMP, Chromium, services and terminal. `task n9:attach` joins the managed console. For Web, use `task n9:token` privately and keep `task n9:web` running; visit `http://127.0.0.1:8082/n9`. EICE closes tunnels after at most one hour. Reconnect then or after replacement. Revoke tokens with `zellij web --revoke-all-tokens` as `dev`.
