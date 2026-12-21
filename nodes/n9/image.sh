@@ -49,12 +49,13 @@ for _ in {1..150}; do
   sleep 30
 done
 [[ $state == stopped ]] || { echo "Builder did not stop cleanly ($state)." >&2; exit 1; }
-for _ in {1..30}; do
-  aws ec2 get-console-output --latest --instance-id "$builder" --query Output --output text >"$work/console"
-  grep -Fq "n9-image: built $rev" "$work/console" && break
-  sleep 10
+# EC2 can take over five minutes to publish a stopped instance's console.
+for _ in {1..60}; do
+  aws ec2 get-console-output --instance-id "$builder" --query Output --output text >"$work/console"
+  grep -aFq 'n9-image:' "$work/console" && break
+  sleep 20
 done
-grep -Fq "n9-image: built $rev" "$work/console" || { grep 'n9-image:' "$work/console" >&2 || true; exit 1; }
+grep -aFq "n9-image: built $rev" "$work/console" || { grep -a 'n9-image:' "$work/console" >&2 || true; exit 1; }
 ami=$(aws ec2 create-image --instance-id "$builder" --name "$name" --tag-specifications \
   "ResourceType=image,Tags=[{Key=tux.bd,Value=nodes/n9},{Key=revision,Value=$rev}]" \
   "ResourceType=snapshot,Tags=[{Key=tux.bd,Value=nodes/n9},{Key=Name,Value=$name}]" --query ImageId --output text)
