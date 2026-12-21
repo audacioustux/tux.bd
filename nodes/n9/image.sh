@@ -3,9 +3,25 @@
 set -euo pipefail
 rev=$(git rev-parse --verify 'HEAD^{commit}')
 name=tux-n9-$rev
-existing=$(aws ec2 describe-images --owners self --filters "Name=name,Values=$name" --query 'Images[0].[ImageId,State]' --output text)
+# Snapshot publication can outlast the AWS CLI's ten-minute waiter. Rerunning
+# the task continues waiting for the same image, never starts a second builder.
+wait_for_image() {
+  local state
+  echo "$name: $1 (waiting for availability)"
+  for _ in {1..120}; do
+    state=$(aws ec2 describe-images --owners self --image-ids "$1" --query 'Images[0].State' --output text)
+    case $state in
+      available) echo "$1 available"; return ;;
+      pending) sleep 30 ;;
+      *) echo "$1: $state" >&2; return 1 ;;
+    esac
+  done
+  echo "$1 still pending; rerun task n9:image to check again." >&2
+  return 1
+}
+existing=$(aws ec2 describe-images --owners self --filters "Name=name,Values=$name" --query 'Images[0].ImageId' --output text)
 if [[ $existing != None && -n $existing ]]; then
-  echo "$name: $existing"
+  wait_for_image "$existing"
   exit 0
 fi
 [[ -t 0 ]] || { echo 'Run task n9:image in a terminal.' >&2; exit 2; }
@@ -59,5 +75,4 @@ grep -aFq "n9-image: built $rev" "$work/console" || { grep -a 'n9-image:' "$work
 ami=$(aws ec2 create-image --instance-id "$builder" --name "$name" --tag-specifications \
   "ResourceType=image,Tags=[{Key=tux.bd,Value=nodes/n9},{Key=revision,Value=$rev}]" \
   "ResourceType=snapshot,Tags=[{Key=tux.bd,Value=nodes/n9},{Key=Name,Value=$name}]" --query ImageId --output text)
-echo "$name: $ami (wait for available before planning)"
-aws ec2 wait image-available --image-ids "$ami"
+wait_for_image "$ami"
