@@ -74,6 +74,8 @@ Before moving unique work, restore a completed snapshot to a new encrypted volum
 
 ## Use and recovery
 
+The profile keeps OmniRoute fallbacks only. It copies the operator's advisor settings but uses the reviewed `profile/WATCHDOG.yml`, not a personal watchdog. With the advisor enabled, the Engineering reviewer follows the advisor role, inspects the main session every five turns and has read-only tools. Check `/advisor status` for usage. A project can add its own watchdogs. Existing hosts need a separate settings update; don't rerun `profile`.
+
 - `task n9:status` checks the mount, OMP, Chromium, services and terminal. `task n9:attach` joins the managed console. For Web, use `task n9:token` privately and keep `task n9:web` running; visit `http://127.0.0.1:8082/n9`. EICE closes tunnels after at most one hour. Reconnect then or after replacement. Revoke tokens with `zellij web --revoke-all-tokens` as `dev`.
 - Use OMP's own headless browser for UI checks. `app: "relay"` requires a separately approved tunnel to loopback port 19222. The old iMac pilot grant does not apply. Processes that can reach a live relay can control signed-in tabs. Never expose relay, DevTools or Zellij Web publicly.
 - Stop by draining work and setting `running` to `false` before plan/apply. The root is disposable. For a clean checkpoint, snapshot the detached data disk. A restored copy has the original identities and marker: keep it offline, rotate credentials and verify the source before rebinding it. Never force-detach or start two writers.

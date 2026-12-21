@@ -7,7 +7,9 @@ stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
 mkdir "$stage/agent"
 
-bun "$(dirname "$0")/settings.js" "$HOME/.omp/agent" "$stage/agent"
+here=$(dirname "$0")
+bun "$here/settings.js" "$HOME/.omp/agent" "$stage/agent"
+install -m0600 "$here/WATCHDOG.yml" "$stage/agent/"
 cp -R "$HOME/.agents/skills" "$stage/skills"
 if [[ -d $HOME/.omp/agent/skills/orchestrating-parallel-delivery ]]; then
   cp -RL "$HOME/.omp/agent/skills/orchestrating-parallel-delivery" "$stage/skills/"
