@@ -9,6 +9,7 @@
 
 let
   cfg = config.tux.devbox;
+  dev = import ../dev-environment.nix pkgs;
 in
 {
   # Set by ./default.nix from the devbox's entry in `tux.devboxes`.
@@ -75,35 +76,9 @@ in
       trusted-users = [ cfg.user ];
     };
 
-    # Prebuilt toolchains that mise and rustup download expect a standard
-    # Linux loader; nix-ld provides it. So mise may take prebuilt binaries:
-    # on NixOS it otherwise compiles every tool from source (all_compile
-    # defaults to true there), which takes an hour for Node alone.
-    programs.nix-ld.enable = true;
-    environment.etc."mise/config.toml".text = ''
-      [settings]
-      all_compile = false
-    '';
-    # ~/.local/bin (Claude Code, relay) on every shell's PATH, login or not,
-    # so `ssh devbox claude ...` works too.
-    environment.localBinInPath = true;
-    programs.zsh.enable = true;
-    programs.direnv.enable = true;
-
-    # bubblewrap: relay's job sandbox. perf: hardware counters (the VM gets
-    # the host CPU's PMU). mise: the tool manager projects and the developer's
-    # global tools (~/.config/mise) are declared in. gh: git's credential
-    # helper for GitHub (`gh auth setup-git`). cloudflared: ssh to hosts behind
-    # Cloudflare Access (`cloudflared access ssh`), such as ssh-2.
-    environment.systemPackages = with pkgs; [
-      bubblewrap
-      cloudflared
-      curl
-      gh
-      git
-      mise
-      perf
-      rsync
-    ] ++ map (name: pkgs.${name}) cfg.packages;
+    inherit (dev) programs;
+    environment = dev.environment // {
+      systemPackages = dev.packages ++ map (name: pkgs.${name}) cfg.packages;
+    };
   };
 }

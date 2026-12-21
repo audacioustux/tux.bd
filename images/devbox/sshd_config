@@ -1,0 +1,16 @@
+Port 2222
+HostKey /home/vscode/.devbox/ssh_host_ed25519_key
+PidFile none
+AllowUsers vscode
+AuthorizedKeysFile /etc/devbox/authorized_keys
+# the store's files are owned by this same user, not root
+StrictModes no
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin no
+# A login box, not a way into its networks.
+DisableForwarding yes
+# notice a caller that vanished, so that what it started stops
+ClientAliveInterval 30
+Subsystem sftp internal-sftp
+SetEnv @environment@

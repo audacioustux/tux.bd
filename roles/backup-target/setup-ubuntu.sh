@@ -1,10 +1,10 @@
 #!/bin/bash
 # Make this Ubuntu host receive tux.bd's off-machine ZFS backups
-# (../nixos/backup.nix). Run as root, once, and again whenever the sender's key
+# (../backup-sender). Run as root, once, and again whenever the sender's key
 # changes; it only adds what is missing.
 #
-#   sudo ./setup-backup-receiver.sh <parent dataset> "<sender's ssh public key>"
-#   sudo ./setup-backup-receiver.sh imac/backup "ssh-ed25519 AAAA... syncoid@lap-hp1"
+#   sudo ./setup-ubuntu.sh <parent dataset> "<sender's ssh public key>"
+#   sudo ./setup-ubuntu.sh imac/backup "ssh-ed25519 AAAA... syncoid@lap-hp1"
 #
 # It creates the account `zfsrecv`, whose only power is `zfs allow` on
 # <parent dataset>: receive, create and destroy datasets and snapshots under it.

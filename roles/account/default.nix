@@ -1,6 +1,6 @@
 # Accounts for work: ordinary users of this machine whose files, tools and
 # servers stay in their own home. What they can and cannot reach: ./README.md.
-{ config, lib, pkgs, ... }:
+{ config, lib, pkgs, utils, ... }:
 
 let
   inherit (lib) mkOption types;
@@ -9,8 +9,8 @@ let
   zfs = "${config.boot.zfs.package}/bin/zfs";
   packing = lib.filterAttrs (_: box: box.packRepositories != [ ]) accounts;
 
-  # Same retention as rpool/safe/home.
-  snapshotPolicy = { hourly = 24; daily = 14; monthly = 3; autosnap = true; autoprune = true; };
+  dev = import ../dev-environment.nix pkgs;
+  snapshots = import ../backup-sender/snapshots.nix lib;
   snapshotted = box: lib.attrNames (lib.filterAttrs (_: d: d.snapshots) box.datasets);
 
   # An account reaches a local server only if it runs that server itself: what
@@ -133,15 +133,8 @@ in
       unitConfig.ConditionCPUPressure = "user.slice:10%/1min";
       path = [ pkgs.git ];
       serviceConfig = { Type = "oneshot"; User = name; CPUSchedulingPolicy = "idle"; IOSchedulingClass = "idle"; Nice = 19; TimeoutStartSec = "1h"; };
-      script = lib.concatMapStrings (repo: ''
-        if [ -d ${repo}/.git ]; then
-          git -C ${repo} config gc.auto 0
-          git -C ${repo} config maintenance.auto false
-          git -C ${repo} maintenance run --quiet --task=loose-objects
-          git -C ${repo} -c core.multiPackIndex=true maintenance run --quiet --task=incremental-repack
-          git -C ${repo} count-objects -v 2>/dev/null | grep -E "^(count|packs)" || true
-        fi
-      '') box.packRepositories;
+      script = builtins.readFile ./git-pack.sh;
+      scriptArgs = utils.escapeSystemdExecArgs box.packRepositories;
     }) packing // {
       # `zfs mount -a` mounts these datasets, and nothing ordered it after the
       # fstab mounts they sit in: when it won the race, /home was mounted over
@@ -169,25 +162,12 @@ in
       timerConfig = { OnCalendar = "04:30"; RandomizedDelaySec = "20min"; };
     }) packing;
 
-    services.sanoid.datasets = lib.mkMerge (each (_: box: lib.genAttrs (snapshotted box) (_: snapshotPolicy)));
+    services.sanoid.datasets = lib.mkMerge (each (_: box: snapshots (snapshotted box)));
     tux.backup.datasets = lib.concatLists (each (_: snapshotted));
 
-    # What every account's tools expect of the machine. Prebuilt toolchains that
-    # mise and rustup download want a standard Linux loader; nix-ld provides it,
-    # so mise may take prebuilt binaries (on NixOS it compiles by default).
-    programs.nix-ld.enable = true;
-    environment.etc."mise/config.toml".text = ''
-      [settings]
-      all_compile = false
-    '';
-    environment.localBinInPath = true; # ~/.local/bin, in every shell
-    programs.zsh.enable = true;
-    programs.direnv.enable = true;
-
-    # bubblewrap: relay's job sandbox. gh: git's credential helper.
-    # cloudflared: ssh to machines behind Access. awscli2: `remote` wakes the
-    # spot units with it (../spot).
-    environment.systemPackages = with pkgs; [ awscli2 bubblewrap cloudflared curl gh git mise perf rsync ];
+    inherit (dev) programs;
+    # `remote` wakes the spot units with the AWS CLI (../spot).
+    environment = dev.environment // { systemPackages = [ pkgs.awscli2 ] ++ dev.packages; };
 
     # An account is not a trusted Nix user (that amounts to root), so the caches
     # it may use are named here.

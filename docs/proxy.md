@@ -1,6 +1,6 @@
 # LAN proxy for OrbStack (laptop -> Mac)
 
-The laptop runs `sing-box` (`nixos/configuration.nix`) with a `mixed` inbound on
+The laptop runs `sing-box` (`nodes/n1/configuration.nix`) with a `mixed` inbound on
 `0.0.0.0:1080`: it accepts both HTTP CONNECT and SOCKS5 and sends traffic out
 directly through `wlo1`. The NixOS firewall already limits port 1080 to the
 `192.168.31.0/24` LAN subnet.

@@ -20,7 +20,7 @@ worker has room. Free workers come first, so the units take only the overflow.
 | `idle.sh` | each minute: nothing running or waiting for 15 minutes, so hold, look again two minutes later, and power off (a stop) |
 | `reclaim.sh` | AWS's two-minute warning of a spot stop: hold the unit (slots 0) and tell the devbox, so what waits there goes to another worker and a run cut says why (`remote --again` runs one once more) |
 | `group.tf`, `group.nix`, `unit-volume.sh`, `spot-end.sh`, `image-data.sh` | a unit that is an Auto Scaling group's machine (below, and `../../docs/plan-stable-spot.md`, step 2): any Graviton type with spot capacity in its zone, from an image of its system, its state on a volume of its own |
-| `spot.sh`, `Taskfile.yml` | everything above, from the laptop's admin account: `task spot:…`; `task spot:check` needs no credentials (CI runs it) |
+| `spot.sh`, `operator/`, `Taskfile.yml` | everything above, from the laptop's admin account: `task spot:…`; `task spot:check` needs no credentials (CI runs it) |
 
 ## What it costs (Mumbai, December 2026)
 

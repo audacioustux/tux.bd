@@ -506,7 +506,11 @@ class Supervisor:
                     continue
                 f.seek(0)
                 f.truncate()
-                f.write(json.dumps({"id": self.run.id, "mib": r["mib"], "exclusive": bool(r["exclusive"]), "label": r["label"], "since": time.time(), "pid": os.getpid(), "passed": [a["id"] for a in ahead]}))
+                f.write(json.dumps({
+                    "id": self.run.id, "mib": r["mib"], "exclusive": bool(r["exclusive"]),
+                    "label": r["label"], "since": time.time(), "pid": os.getpid(),
+                    "passed": [a["id"] for a in ahead],
+                }))
                 f.flush()
                 self.slot, self.slot_lock = slot, f
                 return True
@@ -523,9 +527,16 @@ class Supervisor:
         tree_id = checkout(tree, r["commit"], r["base"])
         kills = oom_kills()
         env = {k: v for k, v in os.environ.items() if not k.startswith(("SSH_", "GIT_"))}
-        env |= {"TMPDIR": str(tmp), "REMOTE_PROJECT": r["project"], "REMOTE_SLOT": str(self.slot), "REMOTE_RUN": run.id, "REMOTE_TREE": tree_id}
+        env |= {
+            "TMPDIR": str(tmp), "REMOTE_PROJECT": r["project"], "REMOTE_SLOT": str(self.slot),
+            "REMOTE_RUN": run.id, "REMOTE_TREE": tree_id,
+        }
         started, before = time.monotonic(), resource.getrusage(resource.RUSAGE_CHILDREN)
-        p = subprocess.Popen(["bash", str(run.script)], cwd=tree, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True, preexec_fn=expendable)
+        p = subprocess.Popen(
+            ["bash", str(run.script)], cwd=tree, env=env,
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            start_new_session=True, preexec_fn=expendable,
+        )
         try:
             status = self.follow(p, started + r["seconds"])
         finally:
@@ -630,8 +641,13 @@ class Supervisor:
             ended = Ended(LOST, "broken", f"could not prepare the checkout: {(e.stderr or '').strip()[-300:]}")
         except Exception as e:  # never leave a caller waiting for a result
             ended = Ended(LOST, "broken", f"{type(e).__name__}: {e}")
-        line = {"at": round(began), "id": self.run.id, **{k: self.request[k] for k in ("project", "label", "mib", "exclusive")}}
-        line |= {"slot": self.slot, "queued": queued and round(queued, 1), "total": round(time.time() - began, 1), "peak": self.peak, "cpu": round(self.cpu, 1), "beside": len(self.overlapped), "kind": ended.kind, "code": ended.code}
+        line = {
+            "at": round(began), "id": self.run.id,
+            **{k: self.request[k] for k in ("project", "label", "mib", "exclusive")},
+            "slot": self.slot, "queued": queued and round(queued, 1), "total": round(time.time() - began, 1),
+            "peak": self.peak, "cpu": round(self.cpu, 1), "beside": len(self.overlapped),
+            "kind": ended.kind, "code": ended.code,
+        }
         with open(HISTORY, "a") as f:
             f.write(json.dumps(line) + "\n")
         self.run.write(self.run.result, json.dumps({"code": ended.code, "kind": ended.kind, "message": ended.message}))
@@ -785,7 +801,10 @@ def room():
     """How full the machine is, for a caller choosing between machines: what runs,
     what waits, and the most a new run could declare now, as `fits` sees it."""
     runs = active()
-    print(json.dumps({"slots": slots(), "running": len(runs), "alone": any(a["exclusive"] for a in runs.values()), "waiting": len(tickets()), "free": free(runs), "most": memory_to_give()}))
+    print(json.dumps({
+        "slots": slots(), "running": len(runs), "alone": any(a["exclusive"] for a in runs.values()),
+        "waiting": len(tickets()), "free": free(runs), "most": memory_to_give(),
+    }))
 
 
 def status():
@@ -797,7 +816,10 @@ def status():
     then, used2, span = {slot: ticks(below[slot]) for slot in below}, fields(CGROUP / "cpu.stat").get("usage_usec"), time.monotonic() - at
     busy = f"cpu {(used2 - used) / 1e6 / span:.1f} of {cores():g} cores" if used is not None and used2 is not None else f"{cores():g} cores"
     most = memory_to_give()
-    print(f"slots {slots()} (file {SLOTS}), memory to give out {most} MiB, in use {memory_used()} MiB, declared {sum(a['mib'] for a in runs.values())} of {int(most * PROMISE)} MiB")
+    print(
+        f"slots {slots()} (file {SLOTS}), memory to give out {most} MiB, in use {memory_used()} MiB, "
+        f"declared {sum(a['mib'] for a in runs.values())} of {int(most * PROMISE)} MiB"
+    )
     print(f"{busy}, load {os.getloadavg()[0]:.1f} (the whole machine it runs on)")
     for slot, a in runs.items():
         now = ""
@@ -811,7 +833,10 @@ def status():
             h = json.loads(text)
             ran = h["total"] - (h["queued"] or 0)
             cpu = f", cpu {h['cpu']} s ({h['cpu'] / ran:.1f} cores)" if h.get("cpu") and ran > 0 else ""
-            print(f"  {time.strftime('%d %b %H:%M', time.localtime(h['at']))} {h['kind']} {h['code']} {h['label']}: waited {h['queued']} s, {h['total']} s in all, {h['peak']} of {h['mib']} MiB{cpu}, beside {h['beside']}")
+            print(
+                f"  {time.strftime('%d %b %H:%M', time.localtime(h['at']))} {h['kind']} {h['code']} {h['label']}: "
+                f"waited {h['queued']} s, {h['total']} s in all, {h['peak']} of {h['mib']} MiB{cpu}, beside {h['beside']}"
+            )
 
 
 def withdraw(run):
@@ -839,10 +864,17 @@ def main():
                 git("init", "-q", "--bare", f"{REPO}.new")
                 os.rename(f"{REPO}.new", REPO)
     if request.startswith("git-receive-pack "):  # whatever path was asked for
-        os.environ |= {"GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_0": "core.hooksPath", "GIT_CONFIG_VALUE_0": HOOKS, "GIT_CONFIG_KEY_1": "receive.autogc", "GIT_CONFIG_VALUE_1": "false"}
+        os.environ |= {
+            "GIT_CONFIG_COUNT": "2",
+            "GIT_CONFIG_KEY_0": "core.hooksPath", "GIT_CONFIG_VALUE_0": HOOKS,
+            "GIT_CONFIG_KEY_1": "receive.autogc", "GIT_CONFIG_VALUE_1": "false",
+        }
         os.execvp("git", ["git", "receive-pack", str(REPO)])
     elif m := BASES.fullmatch(request):
-        print(git("-C", REPO, "for-each-ref", "--sort=-refname", f"--count={BASES_KEPT}", "--format=%(refname:lstrip=2)", f"refs/bases/{m['project'] or ''}".rstrip("/")), end="")
+        print(git(
+            "-C", REPO, "for-each-ref", "--sort=-refname", f"--count={BASES_KEPT}",
+            "--format=%(refname:lstrip=2)", f"refs/bases/{m['project'] or ''}".rstrip("/"),
+        ), end="")
     elif request == "status":
         status()
     elif request == "room":
