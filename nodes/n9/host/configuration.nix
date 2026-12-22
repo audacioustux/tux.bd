@@ -1,7 +1,12 @@
 { lib, pkgs, modulesPath, ... }:
 
 {
-  imports = [ "${modulesPath}/virtualisation/amazon-image.nix" ./workspace.nix ];
+  imports = [
+    "${modulesPath}/virtualisation/amazon-image.nix"
+    ./workspace.nix
+    ./viewer.nix
+    ./console.nix
+  ];
   system.stateVersion = "26.05";
   networking.hostName = "n9";
   nix.settings.experimental-features = [ "nix-command" "flakes" ];

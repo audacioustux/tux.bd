@@ -17,7 +17,7 @@ flowchart TB
     agent -->|requests inference| gateway[OmniRoute · Contabo]
 ```
 
-The client can be a terminal or a browser using an SSH forward. [Zellij Web](../../nodes/n9/host/workspace.nix) listens on `127.0.0.1:8082` only. **Keep the terminal, browser relay and DevTools private.** Use n9’s headless Chromium for routine checks. An approved iMac browser session still depends on the iMac and its connection.
+Use SSH or [sign in through Cloudflare Access and Zellij](access.md). The team viewer shows a separate status screen, not the owner’s terminal. [Zellij Web](../../nodes/n9/host/workspace.nix) listens on loopback only. Keep the browser relay and DevTools private. Use n9’s headless Chromium for routine checks. An approved iMac browser session still depends on the iMac and its connection.
 
 The [network](../../nodes/n9/network.tf) admits SSH from the endpoint’s security group. The [host firewall](../../nodes/n9/host/imds.nft) blocks non-root access to instance metadata. Keep AWS administration, backup access and CI runner credentials out of the agent account.
 
@@ -55,4 +55,4 @@ Before resuming, compare dirty files, running jobs and the destination’s histo
 - **Replacement.** [Terminal trials](terminal-trials.md) don’t prove what `omp --session-id` does after a tool loses its reply. Rehearse sudden loss during a disposable write. Check for missing or duplicate effects, then verify the disk, session ID, dirty files, metadata denial, private listeners and model access.
 - **Capacity.** The $200 monthly budget covers the whole AWS account. The Spot ceiling is not a spending cap. Compare [costs](capacity.md), [regional history](regional-prices.md) and [build pressure](resource-trials.md) before changing capacity. Keep n7 and n8 until the [workflow checks](workflows.md) pass.
 
-**Proposals, not deployed:** [team access](access.md) and a second execution host. A future Mac mini could take independent assignments and exchange Git revisions, not live processes. See the [OMP delivery proposal](https://github.com/audacioustux/agents/pull/106) for when a queue would help.
+**Proposed:** individual developer workspaces and a second execution host. A future Mac mini could take independent assignments and exchange Git revisions, not live processes. See the [OMP delivery proposal](https://github.com/audacioustux/agents/pull/106) for when a queue would help.

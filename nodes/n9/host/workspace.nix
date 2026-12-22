@@ -38,8 +38,42 @@ let
       exec ${lib.getExe pkgs.zellij} ${command}
     '';
   };
+
+  test = "${pkgs.coreutils}/bin/test";
+  profile = map (name: "${test} -s /srv/n9/dev/.omp/agent/${name}") [
+    "config.yml" "models.yml" "omni.tux.bd.key"
+  ];
+
+  # Opt-in project coordinators: Zellij session <name> resumes the OMP
+  # conversation whose UUID dev keeps in ~/.config/n9/<name>.session, in the
+  # dedicated checkout /workspaces/<name>-coordinator, with that checkout's
+  # local coordinator rules. Without all three, a dev-owned ID file, or the
+  # profile, the unit is skipped; also while a session of that name exists,
+  # such as one started by hand before this unit was deployed.
+  projects = [ "tickify" ];
+  project = name:
+    let
+      dir = "/workspaces/${name}-coordinator";
+      id = "/srv/n9/dev/.config/n9/${name}.session";
+      rules = ".omp/rules/n9-coordinator.md";
+    in
+    lib.nameValuePair "n9-project-${name}" (session
+      ''attach --create-background ${name} -- omp --session-id "$(<${id})" --append-system-prompt ${rules}''
+      {
+        WorkingDirectory = "-${dir}"; # missing: ExecCondition skips the unit
+        ExecCondition = profile ++ map (check: "${test} ${check}") [
+          "-d ${dir}" "-s ${dir}/${rules}" "-s ${id}" "-O ${id}"
+        ] ++ [
+          (pkgs.writeShellScript "n9-project-${name}-absent" ''
+            . /etc/set-environment
+            ! ${lib.getExe pkgs.zellij} list-sessions --short 2>/dev/null | ${lib.getExe pkgs.gnugrep} -qxF ${name}
+          '')
+        ];
+        ExitType = "cgroup";
+      });
 in
 {
+  imports = [ { systemd.services = lib.listToAttrs (map project projects); } ];
   programs.nix-ld.enable = true;
   environment.localBinInPath = true;
   environment.systemPackages = with pkgs; [
@@ -63,9 +97,7 @@ in
   # The profile arrives over dev SSH after first initialization. On later
   # boots open the saved conversation, not a serialized pane or pending job.
   systemd.services.n9-omp = session ''attach --create-background n9 -- omp --session-id "$(</srv/n9/session)"'' {
-    ExecCondition = map (name: "${pkgs.coreutils}/bin/test -s /srv/n9/dev/.omp/agent/${name}") [
-      "config.yml" "models.yml" "omni.tux.bd.key"
-    ];
+    ExecCondition = profile;
     ExitType = "cgroup"; # the CLI exits after spawning the detached server
   };
 }

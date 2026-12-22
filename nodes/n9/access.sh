@@ -52,6 +52,10 @@ case $1 in
   ssh) remote root -t "$id" ;;
   status) remote dev "$id" 'findmnt /srv/n9 && omp --version && chromium --version && systemctl is-active n9-volume n9-web n9-omp && zellij ls' ;;
   attach) remote dev -t "$id" 'cd /workspaces && exec zellij attach n9' ;;
+  tickify) remote dev -t "$id" 'zellij ls --short | grep -qxF tickify && exec zellij attach tickify' ;;
+  viewer-token)
+    [[ -t 1 ]] || die 'Use a private terminal.'
+    remote root "$id" 'systemctl is-active --quiet n9-viewer-web && exec runuser -u n9-viewer -- env HOME=/srv/n9/viewer XDG_DATA_HOME=/srv/n9/viewer/.local/share zellij web --create-read-only-token' ;;
   web) remote dev -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8082:127.0.0.1:8082 "$id" ;;
   token) [[ -t 1 ]] || die 'Use a private terminal.'; remote dev -t "$id" zellij web --create-token ;;
 esac
