@@ -1,8 +1,8 @@
 # Devboxes: NixOS virtual machines for development work, one per entry in
 # `tux.devboxes`. What they are, how to add one, and how to roll back: ./README.md.
 #
-# A devbox is a VM, not a container, because it needs its own kernel: relay's
-# sandbox mounts a fresh /proc, and projects run nested containers, which
+# A devbox is a VM, not a container, because it needs its own kernel: nested
+# sandboxes mount a fresh /proc, and projects run nested containers, which
 # systemd-nspawn does not allow.
 #
 # Each devbox gets the same layout on the host:
@@ -33,7 +33,7 @@ let
 
   root = name: "/srv/devbox/${name}";
 
-  # ".local/share/relay" -> "local-share-relay": one flat dataset name per path.
+  # ".local/share/mise" -> "local-share-mise": one flat dataset name per path.
   slug = path: lib.replaceStrings [ "/" ] [ "-" ] (lib.removePrefix "." path);
 
   snapshotted = lib.concatMap (name: [
@@ -161,7 +161,7 @@ let
       unsnapshottedPaths = mkOption {
         type = types.listOf types.str;
         default = [ ];
-        example = [ ".local/share/relay" ];
+        example = [ ".local/share/mise" ];
         description = ''
           Paths under the account's home kept on a dataset without snapshots.
           For large data that churns, such as clones and caches, where

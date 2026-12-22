@@ -47,7 +47,6 @@ in {
     ../../roles/account
     ../../roles/devbox
     ../../roles/backup-sender
-    ../../roles/relay-host
   ] ++ lib.optional (builtins.pathExists ./features.local.nix) ./features.local.nix;
 
   # ── Boot ────────────────────────────────────────────────────────────────────

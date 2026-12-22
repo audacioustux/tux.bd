@@ -77,5 +77,5 @@ for u in https://192.168.31.1 https://192.168.31.169 https://10.0.0.1 \
   ok "proxy refuses $u" "$(run "$P $u")" 000:403
 done
 ok "proxy refuses other ports" "$(run "$P https://github.com:22")" 000:403
-[ $fail = 0 ] && echo "== isolated" || echo "== NOT isolated: do not start relay or the tunnel"
+[ $fail = 0 ] && echo "== isolated" || echo "== NOT isolated: do not start the tunnel"
 exit $fail
