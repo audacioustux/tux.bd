@@ -5,7 +5,7 @@ stays clean: projects, their tools and their state live in the devbox, and the
 host only provides the hypervisor, storage and network.
 
 It is a VM, not a container, because development needs a kernel of its own:
-relay's job sandbox mounts a fresh `/proc`, projects run Docker for multi-node
+nested sandboxes mount a fresh `/proc`, projects run Docker for multi-node
 simulations, and io_uring, eBPF and perf work as they do on bare metal. The VM
 runs the host's kernel build, so the kernel features match.
 

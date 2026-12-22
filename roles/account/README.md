@@ -20,8 +20,7 @@ Declared in a node's `features.local.nix` under `tux.accounts.<login>`; see
 | The network | as any user of this machine, the home network included |
 
 It shares the machine's kernel: a kernel bug that gives root would reach
-everything here, backups' keys included. relay's jobs run in their own sandbox
-inside the account.
+everything here, backups' keys included.
 
 ## Change it
 

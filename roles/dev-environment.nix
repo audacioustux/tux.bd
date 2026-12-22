@@ -16,7 +16,7 @@ pkgs: {
     '';
   };
 
-  # bubblewrap: relay's sandbox. gh: git's credential helper.
+  # bubblewrap: Claude Code's command sandbox. gh: git's credential helper.
   # cloudflared: SSH to machines behind Access. perf: hardware counters.
   packages = with pkgs; [ bubblewrap cloudflared curl gh git mise perf rsync ];
 }
