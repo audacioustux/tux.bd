@@ -2,7 +2,7 @@
 
 | Address | After Cloudflare Access | Issue a token privately |
 | --- | --- | --- |
-| [Owner](https://n9.audacioustux.com/) | Tickify coordinator, or `/n9` for the general console | `task n9:token` |
+| [Owner](https://n9.audacioustux.com/) | Tickify by default, [Anydrop](https://n9.audacioustux.com/anydrop) in a separate tab, or `/n9` for the general console | `task n9:token` |
 | [Team](https://tickify-n9.audacioustux.com/) | Read-only service status, no shell or coordinator output | `task n9:viewer-token` |
 
 Use a separate token per person. Never send an owner token to a viewer. A writable [Zellij Web](https://zellij.dev/documentation/web-client#security-considerations-and-recommendations) session gives shell access as its Linux user. File requests in [Tickify #255](https://github.com/stage-crew/tickify/issues/255). If the timestamp is more than two minutes old, treat the viewer as stale.

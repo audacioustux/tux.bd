@@ -37,6 +37,10 @@ tasks:
     desc: Attach to the existing Tickify coordinator
     interactive: true
     cmd: ./n9.sh tickify
+  anydrop:
+    desc: Attach to the existing Anydrop coordinator
+    interactive: true
+    cmd: ./n9.sh anydrop
   viewer-token:
     desc: Issue a read-only Tickify status token in a private terminal
     interactive: true

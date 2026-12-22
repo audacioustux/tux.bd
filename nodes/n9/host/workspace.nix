@@ -50,7 +50,7 @@ let
   # local coordinator rules. Without all three, a dev-owned ID file, or the
   # profile, the unit is skipped; also while a session of that name exists,
   # such as one started by hand before this unit was deployed.
-  projects = [ "tickify" ];
+  projects = [ "tickify" "anydrop" ];
   project = name:
     let
       dir = "/workspaces/${name}-coordinator";
