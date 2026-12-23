@@ -19,7 +19,7 @@ This is a **new host**, not an import of the Ubuntu pilot. Never use the pilot d
 
 Run `task n9:check` from the repository root with Nix flakes, OpenTofu, ShellCheck and Task. It evaluates the ARM system and runs provider-mocked plans. It does not build an AMI, launch EC2 or test the network. The operator also needs AWS CLI v2, OpenSSH, jq, Git and Bun.
 
-The group starts at zero. At one, the Spot ceiling is $0.14/h ($104.16 for 744 hours), **not a bill cap**. Budget the 128 GiB gp3 disk even when stopped, a 32 GiB root while running, public IPv4 for outbound traffic, AMI snapshots, backups, transfer, tax and other AWS workloads against the shared $200/month. The image builder is separately billed On-Demand. No automatic On-Demand fallback. One zone keeps the disk attachable but cannot survive a zone outage. No recovery time is guaranteed.
+The group starts at zero. At one, the Spot ceiling is $0.22/h ($163.68 for 744 hours), **not a bill cap**. Budget the 192 GiB gp3 disk even when stopped, a 64 GiB root while running, public IPv4 for outbound traffic, AMI snapshots, backups, transfer, tax and other AWS workloads against the shared $200/month. The image builder is separately billed On-Demand. No automatic On-Demand fallback. One zone keeps the disk attachable but cannot survive a zone outage. No recovery time is guaranteed.
 
 Use a trusted operator account. Keep the keys, endpoint IDs, account and state out of Git. These commands create **new** keys; do not overwrite existing ones.
 
@@ -74,13 +74,33 @@ After the eighth successful run, check that rotation settles at seven. If the ne
 
 Before moving unique work, restore a completed snapshot to a new encrypted volume in an isolated recovery host's zone. Mount only the disposable copy, allowing ext4 journal recovery, and verify known files. Never start the restored agents or attach the copy alongside the original. Remove the test volume after verification.
 
+## Recover the Tickify coordinator
+
+Use an image with the [project unit](host/workspace.nix) and the verified workspace disk. The profile installer does **not** create project checkouts or conversations. From `task n9:ssh`, check `systemctl is-active n9-volume` and `findmnt /srv/n9` before touching workspace files.
+
+1. As `dev`, restore the dedicated `/workspaces/tickify-coordinator` checkout, including its private `.omp/rules/n9-coordinator.md`, and the matching `~/.omp/agent/sessions/-workspaces-tickify-coordinator/` directory. A Git clone alone omits both the local rules and the conversation. Stop if the transcript is missing or another process owns it.
+2. Preserve `~/.config/n9/tickify.session`. If absent, copy the existing conversation UUID from the matching transcript filename (after `_`, before `.jsonl`). As `dev`, run the following in Bash. Never generate a new ID for recovery.
+
+   ```bash
+   set -eC
+   umask 077
+   mkdir -p ~/.config/n9
+   read -rp 'Existing conversation UUID: ' id
+   [[ $id =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]]
+   test -s ~/.omp/agent/sessions/-workspaces-tickify-coordinator/*_"$id".jsonl
+   printf '%s\n' "$id" > ~/.config/n9/tickify.session
+   ```
+
+3. If `zellij ls --short` as `dev` already lists `tickify`, attach with `task n9:tickify` from the laptop. The service skips a manually started session. Otherwise, as root run `systemctl start n9-project-tickify` and `systemctl is-active n9-project-tickify`. If skipped, check `journalctl -b -u n9-project-tickify` and the inputs above. Attach and confirm the conversation and checkout match before resuming work. Never replay a push or deploy without checking its destination.
+
 ## Use and recovery
 
 The profile keeps OmniRoute fallbacks only. It copies the operator's advisor settings but uses the reviewed `profile/WATCHDOG.yml`, not a personal watchdog. With the advisor enabled, the Engineering reviewer follows the advisor role, inspects the main session every five turns and has read-only tools. Check `/advisor status` for usage. A project can add its own watchdogs. Existing hosts need a separate settings update; don't rerun `profile`.
 
-- `task n9:status` checks the mount, OMP, Chromium, services and terminal. `task n9:attach` joins the managed console. For Web, use `task n9:token` privately and keep `task n9:web` running; visit `http://127.0.0.1:8082/n9`. EICE closes tunnels after at most one hour. Reconnect then or after replacement. Revoke tokens with `zellij web --revoke-all-tokens` as `dev`.
+- `task n9:status` checks the mount, OMP, Chromium, services and terminal. `task n9:attach` joins the managed console. `task n9:tickify` joins the existing Tickify coordinator. For [browser access](../../docs/agent-platform/access.md), use `task n9:token` privately for the owner or `task n9:viewer-token` for read-only status. For an SSH-only fallback, keep `task n9:web` running and visit `http://127.0.0.1:8082/n9`. EICE closes tunnels after at most one hour. Reconnect then or after replacement.
 - Use OMP's own headless browser for UI checks. `app: "relay"` requires a separately approved tunnel to loopback port 19222. The old iMac pilot grant does not apply. Processes that can reach a live relay can control signed-in tabs. Never expose relay, DevTools or Zellij Web publicly.
 - Stop by draining work and setting `running` to `false` before plan/apply. The root is disposable. For a clean checkpoint, snapshot the detached data disk. A restored copy has the original identities and marker: keep it offline, rotate credentials and verify the source before rebinding it. Never force-detach or start two writers.
+- To grow the workspace disk, raise `size` in `volume.tf`, apply, then run `resize2fs` on the `/srv/n9` device as root. Both steps work while the host runs. AWS cannot shrink a disk.
 - For a release, build a reviewed image and change `ami_id`. The launch template changes the **next** start only. To switch or roll back, first stop and verify the old attachment is gone, then select the tested AMI and start. Do not remove the data volume from configuration or bypass `prevent_destroy`.
 - If a service is down, use `task n9:ssh` and `journalctl -b -u n9-volume -u n9-web -u n9-omp`. EC2 health alone does not detect an unusable workspace. Check the volume ID, ownership, marker and profile before restarting a unit. Reload rather than stop the firewall: stopping it also stops SSH and the workspace. If no host launches, inspect the group's activity history and compare current Spot prices to the ceiling.
 

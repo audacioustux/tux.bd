@@ -12,12 +12,15 @@ case ${1:-} in
     tofu fmt -check -diff
     tofu validate
     tofu test
+    TF_DATA_DIR="$TF_DATA_DIR/console" tofu -chdir=console init -backend=false -input=false -lockfile=readonly >/dev/null
+    tofu -chdir=console fmt -check -diff
+    TF_DATA_DIR="$TF_DATA_DIR/console" tofu -chdir=console validate
     shellcheck ./*.sh host/*.sh profile/*.sh
     nix eval --raw "path:$PWD#nixosConfigurations.n9.config.system.build.toplevel.drvPath" --no-write-lock-file
     echo
     exit ;;
-  image|plan|apply|initialize|profile|ssh|attach|web|token|status) ;;
-  *) echo 'Usage: n9.sh check|image|plan|apply|initialize|profile|ssh|attach|web|token|status'; exit 2 ;;
+  image|plan|apply|initialize|profile|ssh|attach|tickify|anydrop|cortex|thegrid|web|token|viewer-token|status) ;;
+  *) echo 'Usage: n9.sh check|image|plan|apply|initialize|profile|ssh|attach|tickify|anydrop|cortex|thegrid|web|token|viewer-token|status' >&2; exit 2 ;;
 esac
 
 config=${XDG_CONFIG_HOME:-$HOME/.config}/tux.bd/n9

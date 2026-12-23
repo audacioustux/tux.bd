@@ -33,6 +33,26 @@ tasks:
     desc: Reattach to the OMP console over private SSH
     interactive: true
     cmd: ./n9.sh attach
+  tickify:
+    desc: Attach to the existing Tickify coordinator
+    interactive: true
+    cmd: ./n9.sh tickify
+  anydrop:
+    desc: Attach to the existing Anydrop coordinator
+    interactive: true
+    cmd: ./n9.sh anydrop
+  cortex:
+    desc: Attach to the existing Cortex coordinator
+    interactive: true
+    cmd: ./n9.sh cortex
+  thegrid:
+    desc: Attach to the existing TheGrid coordinator
+    interactive: true
+    cmd: ./n9.sh thegrid
+  viewer-token:
+    desc: Issue a read-only Tickify status token in a private terminal
+    interactive: true
+    cmd: ./n9.sh viewer-token
   web:
     desc: Forward the loopback Zellij Web listener until interrupted
     interactive: true

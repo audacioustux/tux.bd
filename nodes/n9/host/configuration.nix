@@ -1,12 +1,17 @@
 { lib, pkgs, modulesPath, ... }:
 
 {
-  imports = [ "${modulesPath}/virtualisation/amazon-image.nix" ./workspace.nix ];
+  imports = [
+    "${modulesPath}/virtualisation/amazon-image.nix"
+    ./workspace.nix
+    ./viewer.nix
+    ./console.nix
+  ];
   system.stateVersion = "26.05";
   networking.hostName = "n9";
   nix.settings.experimental-features = [ "nix-command" "flakes" ];
 
-  # One crashed browser or language server can fill the 32 GiB root with its
+  # One crashed browser or language server can fill the root disk with its
   # memory image and stop every project on the host.
   systemd.coredump.settings.Coredump = {
     Storage = "none";

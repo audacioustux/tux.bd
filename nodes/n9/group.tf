@@ -58,7 +58,7 @@ resource "aws_launch_template" "n9" {
     device_name = data.aws_ami.n9.root_device_name
     ebs {
       volume_type           = "gp3"
-      volume_size           = 32
+      volume_size           = 64
       encrypted             = true
       delete_on_termination = true
     }
@@ -87,16 +87,15 @@ resource "aws_autoscaling_group" "n9" {
       on_demand_base_capacity                  = 0
       on_demand_percentage_above_base_capacity = 0
       spot_allocation_strategy                 = "price-capacity-optimized"
-      spot_max_price                           = "0.14"
+      spot_max_price                           = "0.22"
     }
     launch_template {
       launch_template_specification {
         launch_template_id = aws_launch_template.n9.id
         version            = aws_launch_template.n9.latest_version # next launch only, no refresh
       }
-      override { instance_type = "r6g.4xlarge" }
-      override { instance_type = "r7g.4xlarge" }
-      override { instance_type = "r7gd.4xlarge" }
+      override { instance_type = "r6g.8xlarge" }
+      override { instance_type = "r7g.8xlarge" }
     }
   }
 

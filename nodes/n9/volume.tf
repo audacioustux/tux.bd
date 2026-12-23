@@ -1,7 +1,7 @@
 resource "aws_ebs_volume" "data" {
   availability_zone = data.aws_subnet.n9.availability_zone
   type              = "gp3"
-  size              = 128
+  size              = 192
   encrypted         = true
   tags              = { Name = "n9-data" }
 

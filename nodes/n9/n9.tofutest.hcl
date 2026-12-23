@@ -93,8 +93,8 @@ run "start_via_existing_endpoint" {
       aws_autoscaling_group.n9.mixed_instances_policy[0].launch_template[0].launch_template_specification[0].version == "7" &&
       aws_autoscaling_group.n9.mixed_instances_policy[0].instances_distribution[0].on_demand_base_capacity == 0 &&
       aws_autoscaling_group.n9.mixed_instances_policy[0].instances_distribution[0].on_demand_percentage_above_base_capacity == 0 &&
-      aws_autoscaling_group.n9.mixed_instances_policy[0].instances_distribution[0].spot_max_price == "0.14"
+      aws_autoscaling_group.n9.mixed_instances_policy[0].instances_distribution[0].spot_max_price == "0.22"
     )
-    error_message = "Start just one Spot instance on a pinned template, capped at $0.14/h with no On-Demand fallback."
+    error_message = "Start just one Spot instance on a pinned template, capped at $0.22/h with no On-Demand fallback."
   }
 }
