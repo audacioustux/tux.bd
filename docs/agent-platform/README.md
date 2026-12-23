@@ -40,14 +40,14 @@ flowchart TB
 | --- | --- |
 | Client or tunnel dropped | Reconnect to the live Zellij session. Don’t start a second job. |
 | Model gateway unavailable | Check connectivity and credentials. Switching models on the same gateway won’t fix an outage. |
-| Instance lost | [Auto Scaling](../../nodes/n9/group.tf) needs capacity in the same zone at or below $0.14/h. After [disk verification](../../nodes/n9/host/volume.sh), a configured profile reopens the `n9` conversation, not every pane. |
+| Instance lost | [Auto Scaling](../../nodes/n9/group.tf) needs capacity in the same zone at or below $0.22/h. After [disk verification](../../nodes/n9/host/volume.sh), a configured profile reopens the `n9` conversation, not every pane. |
 | Disk or zone lost | Apply `running=false`. Confirm the old host and attachment are gone. Never force-detach. [Restore an isolated copy](../../nodes/n9/README.md#workspace-backups) and inspect it offline. |
 
 A restored disk has a new ID but the old marker and credentials. Boot rejects that mismatch. Using the copy requires an explicit infrastructure change and credential rotation. There is no automatic zone failover.
 
 Before resuming, compare dirty files, running jobs and the destination’s history. If a push or deploy may have succeeded, **check the destination before retrying**. A transcript records intent, not the outcome.
 
-[Daily snapshots](../../nodes/n9/backup.tf) cover the 128 GiB workspace, including credentials, not the disposable root disk. The policy keeps seven. Manual snapshots stay until deleted. An isolated restore verifies files, not automatic failover or the age of missing writes.
+[Daily snapshots](../../nodes/n9/backup.tf) cover the 192 GiB workspace, including credentials, not the disposable root disk. The policy keeps seven. Manual snapshots stay until deleted. An isolated restore verifies files, not automatic failover or the age of missing writes.
 
 ## What still needs proof
 
