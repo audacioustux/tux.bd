@@ -19,8 +19,8 @@ case ${1:-} in
     nix eval --raw "path:$PWD#nixosConfigurations.n9.config.system.build.toplevel.drvPath" --no-write-lock-file
     echo
     exit ;;
-  image|plan|apply|initialize|profile|ssh|attach|tickify|anydrop|cortex|thegrid|web|token|viewer-token|status) ;;
-  *) echo 'Usage: n9.sh check|image|plan|apply|initialize|profile|ssh|attach|tickify|anydrop|cortex|thegrid|web|token|viewer-token|status' >&2; exit 2 ;;
+  image|plan|apply|initialize|profile|deploy|rollback|ssh|attach|tickify|anydrop|cortex|thegrid|web|token|viewer-token|status) ;;
+  *) echo 'Usage: n9.sh check|image|plan|apply|initialize|profile|deploy|rollback|ssh|attach|tickify|anydrop|cortex|thegrid|web|token|viewer-token|status' >&2; exit 2 ;;
 esac
 
 config=${XDG_CONFIG_HOME:-$HOME/.config}/tux.bd/n9

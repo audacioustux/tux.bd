@@ -22,6 +22,14 @@ tasks:
   profile:
     desc: Install the first OMP profile and start the console
     cmd: ./n9.sh profile
+  deploy:
+    desc: Preview the reviewed main commit on the running host, then apply it
+    interactive: true
+    cmd: ./n9.sh deploy
+  rollback:
+    desc: Return the running host to its previous system
+    interactive: true
+    cmd: ./n9.sh rollback
   status:
     desc: Show the mounted workspace and console services
     cmd: ./n9.sh status

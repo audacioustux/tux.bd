@@ -49,6 +49,19 @@ case $1 in
     installer=$(<profile/install.sh)
     ./profile/pack.sh "$config" | remote dev "$id" "$installer"
     remote root "$id" systemctl start n9-omp.service ;;
+  deploy)
+    rev=$(git rev-parse --verify 'HEAD^{commit}')
+    git ls-remote --exit-code https://github.com/audacioustux/tux.bd.git refs/heads/main | grep -q "^$rev" || die 'Check out the current upstream main first.'
+    git diff --quiet HEAD -- . || die 'Commit the reviewed n9 changes first.'
+    remote root "$id" bash -s -- preview "$rev" <deploy.sh
+    system=$(remote root "$id" readlink -f /run/n9-deploy/system </dev/null)
+    read -r -p "Type ${rev:0:12} to apply this to the running n9: " answer
+    [[ $answer == "${rev:0:12}" ]] || die 'Not confirmed. Nothing was changed.'
+    remote root "$id" bash -s -- switch "$system" <deploy.sh ;;
+  rollback)
+    read -r -p 'Type rollback to return n9 to its previous system: ' answer
+    [[ $answer == rollback ]] || die 'Not confirmed. Nothing was changed.'
+    remote root "$id" bash -s -- rollback <deploy.sh ;;
   ssh) remote root -t "$id" ;;
   status) remote dev "$id" 'findmnt /srv/n9 && omp --version && chromium --version && systemctl is-active n9-volume n9-web n9-omp && zellij ls' ;;
   attach) remote dev -t "$id" 'cd /workspaces && exec zellij attach n9' ;;
