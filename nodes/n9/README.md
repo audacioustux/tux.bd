@@ -59,7 +59,7 @@ task n9:apply
 
 ## Workspace backups
 
-Amazon Data Lifecycle Manager (DLM) starts a daily snapshot within an hour of 20:00 UTC and keeps the latest seven, even when the host is stopped. Only the encrypted `n9-data` volume is in scope. Reserve that name for the live disk; don't give it to a restore. The snapshots inherit the disk's encryption and contain the entire profile, including credentials. Limit access accordingly. They are crash-consistent, not a database export or protection against loss of the account.
+Amazon Data Lifecycle Manager (DLM) starts a daily snapshot within an hour of 20:00 UTC and keeps the latest three, even when the host is stopped. Only the encrypted `n9-data` volume is in scope. Reserve that name for the live disk; don't give it to a restore. The snapshots inherit the disk's encryption and contain the entire profile, including credentials. Limit access accordingly. They are crash-consistent, not a database export or protection against loss of the account.
 
 For an existing host, `task n9:plan` should add only the DLM policy, its IAM role and inline permissions. No new image or restart is needed. The operator needs `iam:PassRole` on `n9-workspace-backup`. The disk uses the AWS-managed `aws/ebs` key; verify key access separately if using a customer-managed key.
 
@@ -71,7 +71,7 @@ aws ec2 describe-snapshots --region eu-north-1 --owner-ids self \
   --query 'reverse(sort_by(Snapshots,&StartTime))[].[StartTime,State,Encrypted,SnapshotId]' --output table
 ```
 
-After the eighth successful run, check that rotation settles at seven. If the newest backup is stale or the count keeps growing, check the volume tag, DLM policy status and IAM errors. Storage is billed for retained blocks and changes, not seven full copies by default. Manual snapshots aren't rotated. Removing the policy leaves stored snapshots billable.
+After the fourth successful run, check that rotation settles at three. If the newest backup is stale or the count keeps growing, check the volume tag, DLM policy status and IAM errors. Storage is billed for retained blocks and changes, not three full copies by default. A day of heavy test runs can change most of the disk. Manual snapshots aren't rotated. Removing the policy leaves stored snapshots billable.
 
 Before moving unique work, restore a completed snapshot to a new encrypted volume in an isolated recovery host's zone. Mount only the disposable copy, allowing ext4 journal recovery, and verify known files. Never start the restored agents or attach the copy alongside the original. Remove the test volume after verification.
 

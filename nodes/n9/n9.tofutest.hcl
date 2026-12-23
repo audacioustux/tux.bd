@@ -81,9 +81,9 @@ run "start_via_existing_endpoint" {
       aws_dlm_lifecycle_policy.workspace.state == "ENABLED" &&
       length(aws_dlm_lifecycle_policy.workspace.policy_details[0].schedule) == 1 &&
       aws_dlm_lifecycle_policy.workspace.policy_details[0].schedule[0].create_rule[0].interval == 24 &&
-      aws_dlm_lifecycle_policy.workspace.policy_details[0].schedule[0].retain_rule[0].count == 7
+      aws_dlm_lifecycle_policy.workspace.policy_details[0].schedule[0].retain_rule[0].count == 3
     )
-    error_message = "Starting n9 must preserve daily backups with seven recovery points."
+    error_message = "Starting n9 must preserve daily backups with three recovery points."
   }
 
   assert {
