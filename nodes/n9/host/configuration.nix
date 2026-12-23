@@ -6,6 +6,13 @@
   networking.hostName = "n9";
   nix.settings.experimental-features = [ "nix-command" "flakes" ];
 
+  # One crashed browser or language server can fill the 32 GiB root with its
+  # memory image and stop every project on the host.
+  systemd.coredump.settings.Coredump = {
+    Storage = "none";
+    ProcessSizeMax = 0;
+  };
+
   # Keep the stock metadata fetcher and root key installation, but never
   # interpret user data as a script or a Nix expression on a running host.
   virtualisation.amazon-init.enable = false;
