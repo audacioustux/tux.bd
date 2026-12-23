@@ -47,7 +47,7 @@ A restored disk has a new ID but the old marker and credentials. Boot rejects th
 
 Before resuming, compare dirty files, running jobs and the destination’s history. If a push or deploy may have succeeded, **check the destination before retrying**. A transcript records intent, not the outcome.
 
-[Daily snapshots](../../nodes/n9/backup.tf) cover the 192 GiB workspace, including credentials, not the disposable root disk. The policy keeps seven. Manual snapshots stay until deleted. An isolated restore verifies files, not automatic failover or the age of missing writes.
+[Daily snapshots](../../nodes/n9/backup.tf) cover the 192 GiB workspace, including credentials, not the disposable root disk. The policy keeps three. Manual snapshots stay until deleted. An isolated restore verifies files, not automatic failover or the age of missing writes.
 
 ## What still needs proof
 

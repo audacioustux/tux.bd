@@ -74,7 +74,7 @@ resource "aws_dlm_lifecycle_policy" "workspace" {
         interval_unit = "HOURS"
         times         = ["20:00"]
       }
-      retain_rule { count = 7 }
+      retain_rule { count = 3 }
     }
   }
 }
