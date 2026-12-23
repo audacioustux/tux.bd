@@ -60,8 +60,14 @@ case $action in
     [[ $system == "$2" ]] || { echo 'The preview changed. Run it again.' >&2; exit 1; }
     guard "$system" >/dev/null
     current=$(readlink -f /run/current-system)
+    earlier=$(readlink "$previous" || true)
     [[ $current == "$system" ]] || ln -sfn "$current" "$previous"
-    activate "$system" ;;
+    activate "$system" || {
+      status=$?
+      # Failed before activation: keep the way back that was there.
+      [[ -z $earlier || $(readlink -f /run/current-system) != "$current" ]] || ln -sfn "$earlier" "$previous"
+      exit "$status"
+    } ;;
   rollback)
     [[ -e $previous ]] || { echo 'No earlier system to return to.' >&2; exit 1; }
     system=$(readlink -f "$previous")
