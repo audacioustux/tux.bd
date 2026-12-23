@@ -20,7 +20,9 @@ let
 
   # Give the system services the same environment as an SSH login, but
   # source it only as dev. Both the web client and SSH see one socket tree.
+  # A live deploy leaves running agents alone; they take changes on a restart.
   session = command: settings: {
+    restartIfChanged = false;
     wantedBy = [ "n9-volume.service" ];
     bindsTo = [ "n9-volume.service" ];
     after = [ "n9-volume.service" "srv-n9.mount" ];
@@ -90,10 +92,12 @@ in
   };
   systemd.tmpfiles.rules = [ "d /run/zellij-dev 0700 dev dev -" ];
 
+  # Browsers reconnect after a restart. A session first opened in the browser
+  # is this unit's child and would end with it; deploy.sh refuses in that case.
   systemd.services.n9-web = session "web --ip 127.0.0.1 --port 8082" {
     Restart = "on-failure";
     RestartSec = "5s";
-  };
+  } // { restartIfChanged = true; };
   # The profile arrives over dev SSH after first initialization. On later
   # boots open the saved conversation, not a serialized pane or pending job.
   systemd.services.n9-omp = session ''attach --create-background n9 -- omp --session-id "$(</srv/n9/session)"'' {

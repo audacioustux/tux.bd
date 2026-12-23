@@ -75,6 +75,7 @@
 
   systemd.services.n9-volume = {
     description = "Attach and verify the n9 workspace disk";
+    restartIfChanged = false; # every session and service on the disk is bound to it
     wantedBy = [ "multi-user.target" ];
     wants = [ "network-online.target" "fetch-ec2-metadata.service" ];
     bindsTo = [ "nftables.service" ];
