@@ -41,6 +41,14 @@ tasks:
     desc: Attach to the existing Anydrop coordinator
     interactive: true
     cmd: ./n9.sh anydrop
+  cortex:
+    desc: Attach to the existing Cortex coordinator
+    interactive: true
+    cmd: ./n9.sh cortex
+  thegrid:
+    desc: Attach to the existing TheGrid coordinator
+    interactive: true
+    cmd: ./n9.sh thegrid
   viewer-token:
     desc: Issue a read-only Tickify status token in a private terminal
     interactive: true

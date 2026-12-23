@@ -5,7 +5,7 @@ let
     owner = {
       host = "n9.audacioustux.com";
       origin = "n9-web.service";
-      sessions = "n9|tickify|anydrop";
+      sessions = "n9|tickify|anydrop|cortex|thegrid";
       sessionGuard = "";
     };
     viewer = {
