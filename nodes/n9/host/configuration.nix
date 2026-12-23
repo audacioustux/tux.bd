@@ -67,6 +67,9 @@
     group = "dev";
     home = "/srv/n9/dev";
     createHome = false;
+    # Without it, logind deletes dev's files in /dev/shm, running databases'
+    # shared memory included, each time dev's last SSH login ends.
+    linger = true;
   };
   systemd.tmpfiles.rules = [
     "d /srv/n9 0755 root root -"
