@@ -97,4 +97,12 @@ run "start_via_existing_endpoint" {
     )
     error_message = "Start just one Spot instance on a pinned template, capped at $0.22/h with no On-Demand fallback."
   }
+
+  assert {
+    condition = (
+      aws_autoscaling_group.n9.mixed_instances_policy[0].instances_distribution[0].spot_allocation_strategy == "capacity-optimized-prioritized" &&
+      alltrue([for o in slice(aws_autoscaling_group.n9.mixed_instances_policy[0].launch_template[0].override, 0, 2) : startswith(o.instance_type, "r")])
+    )
+    error_message = "Prefer the 256 GiB types; the 128 GiB ones are for when the zone has none."
+  }
 }
