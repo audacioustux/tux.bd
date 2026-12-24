@@ -33,6 +33,10 @@ let
       WorkingDirectory = "/workspaces";
       UMask = "0077";
       Type = "exec";
+      # One project may not take the whole machine. Above this the kernel
+      # kills its largest process, and the unit goes on with the rest.
+      MemoryMax = "40%";
+      OOMPolicy = "continue";
     } // settings;
     environment.TERM = "xterm-256color";
     script = ''
