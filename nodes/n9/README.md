@@ -20,7 +20,7 @@ This is a **new host**, not an import of the Ubuntu pilot. Never use the pilot d
 
 Run `task n9:check` from the repository root with Nix flakes, OpenTofu, ShellCheck and Task. It evaluates the ARM system and runs provider-mocked plans. It does not build an AMI, launch EC2 or test the network. The operator also needs AWS CLI v2, OpenSSH, jq, Git and Bun.
 
-The group starts at zero. At one, the Spot ceiling is $0.22/h ($163.68 for 744 hours), **not a bill cap**. Budget the 192 GiB gp3 disk even when stopped, a 64 GiB root while running, public IPv4 for outbound traffic, AMI snapshots, backups, transfer, tax and other AWS workloads against the shared $200/month. The image builder is separately billed On-Demand. No automatic On-Demand fallback. One zone keeps the disk attachable but cannot survive a zone outage. No recovery time is guaranteed.
+The group starts at zero. At one, the Spot ceiling is $0.22/h ($163.68 for 744 hours), **not a bill cap**. Budget the 192 GiB gp3 disk even when stopped, a 64 GiB root while running, public IPv4 for outbound traffic, AMI snapshots, backups, transfer, tax and other AWS workloads against the shared $200/month. The image builder is separately billed On-Demand. The host has 32 cores, and 256 GiB of memory or 128 GiB when AWS has no larger type left. No automatic On-Demand fallback. One zone keeps the disk attachable but cannot survive a zone outage. No recovery time is guaranteed.
 
 Use a trusted operator account. Keep the keys, endpoint IDs, account and state out of Git. These commands create **new** keys; do not overwrite existing ones.
 
