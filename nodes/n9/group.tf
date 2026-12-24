@@ -94,8 +94,12 @@ resource "aws_autoscaling_group" "n9" {
         launch_template_id = aws_launch_template.n9.id
         version            = aws_launch_template.n9.latest_version # next launch only, no refresh
       }
+      # All have 32 cores. The m6 types have 128 GiB instead of 256, but on
+      # 24 December the zone ran out of both r types and n9 stayed down.
       override { instance_type = "r6g.8xlarge" }
       override { instance_type = "r7g.8xlarge" }
+      override { instance_type = "m6g.8xlarge" }
+      override { instance_type = "m6gd.8xlarge" }
     }
   }
 
