@@ -34,7 +34,8 @@ let
       UMask = "0077";
       Type = "exec";
       # One project may not take the whole machine. Above this the kernel
-      # kills its largest process, and the unit goes on with the rest.
+      # kills one of its processes: normally a job, as omp marks its shell
+      # jobs to go first, but possibly omp itself. The unit stays active.
       MemoryMax = "40%";
       OOMPolicy = "continue";
     } // settings;

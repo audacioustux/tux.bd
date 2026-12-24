@@ -25,7 +25,7 @@
     enable = true;
     freeMemThreshold = 6;
     freeMemKillThreshold = 3;
-    extraArgs = [ "--avoid" "^(omp|zellij|sshd.*|systemd.*|nginx|cloudflared)$" ];
+    extraArgs = [ "--avoid" "^(omp( daemon)?|zellij|sshd.*|systemd.*|nginx|cloudflared)$" ];
   };
 
   # Keep the stock metadata fetcher and root key installation, but never
