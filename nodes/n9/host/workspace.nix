@@ -33,6 +33,11 @@ let
       WorkingDirectory = "/workspaces";
       UMask = "0077";
       Type = "exec";
+      # One project may not take the whole machine. Above this the kernel
+      # kills one of its processes: normally a job, as omp marks its shell
+      # jobs to go first, but possibly omp itself. The unit stays active.
+      MemoryMax = "40%";
+      OOMPolicy = "continue";
     } // settings;
     environment.TERM = "xterm-256color";
     script = ''

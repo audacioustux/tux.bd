@@ -18,6 +18,16 @@
     ProcessSizeMax = 0;
   };
 
+  # Without swap, a full memory makes the kernel read programs from disk over
+  # and over: on 24 December n9 stopped answering for 15 minutes and had to be
+  # rebooted. End the largest job before that; sessions and SSH come last.
+  services.earlyoom = {
+    enable = true;
+    freeMemThreshold = 6;
+    freeMemKillThreshold = 3;
+    extraArgs = [ "--avoid" "^(omp( daemon)?|zellij|sshd.*|systemd.*|nginx|cloudflared)$" ];
+  };
+
   # Keep the stock metadata fetcher and root key installation, but never
   # interpret user data as a script or a Nix expression on a running host.
   virtualisation.amazon-init.enable = false;
