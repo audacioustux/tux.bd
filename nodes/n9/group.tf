@@ -94,19 +94,18 @@ resource "aws_autoscaling_group" "n9" {
         launch_template_id = aws_launch_template.n9.id
         version            = aws_launch_template.n9.latest_version # next launch only, no refresh
       }
-      # In order of preference; AWS follows it where capacity allows. The first
-      # four have 32 cores; the m6 types have 128 GiB instead of 256. On 24
-      # December the zone ran out of both r types and n9 stayed down.
+      # AWS picks by spare capacity first and follows this order only loosely, so
+      # a 16-core type can start while a 32-core one is available. The first four
+      # have 32 cores; the m6 types have 128 GiB instead of 256. On 24 December
+      # the zone ran out of both r types and n9 stayed down.
       override { instance_type = "r6g.8xlarge" }
       override { instance_type = "r7g.8xlarge" }
       override { instance_type = "m6g.8xlarge" }
       override { instance_type = "m6gd.8xlarge" }
-      # On 28 December (UTC) AWS took n9 back nine times. Asked for alone that
-      # night, r6g, r7g and m6g.8xlarge each scored 1 of 10 for Spot placement in
-      # this zone and these three scored 3, all below the price cap. A score is
-      # no promise of a longer life: judge by how long instances last. 48 cores
-      # with 96 GiB, then 16 cores with 128 GiB.
-      override { instance_type = "c6g.12xlarge" }
+      # On 28 December (UTC) AWS took n9 back nine times. m6gd was over the price
+      # cap, and the other three together scored 4 of 10 for Spot placement in
+      # this zone; with either of these, 9. A score is no promise of a longer
+      # life: judge by how long instances last. 16 cores with 128 GiB.
       override { instance_type = "r8g.4xlarge" }
       override { instance_type = "r7gd.4xlarge" }
     }
