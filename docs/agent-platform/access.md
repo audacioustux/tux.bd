@@ -4,6 +4,7 @@
 | --- | --- | --- |
 | [Owner](https://n9.audacioustux.com/) | Tickify by default, [Cortex](https://n9.audacioustux.com/cortex), [TheGrid](https://n9.audacioustux.com/thegrid) or [Anydrop](https://n9.audacioustux.com/anydrop) in separate tabs, or `/n9` for the general console | `task n9:token` |
 | [Team](https://tickify-n9.audacioustux.com/) | Read-only service status, no shell or coordinator output | `task n9:viewer-token` |
+| [T3 Code](https://t3.audacioustux.com/) | Owner only: T3 Code with OMP, which gives shell access as `dev` | On n9: `t3 auth pairing create --base-url https://t3.audacioustux.com --ttl 5m` |
 
 Use a separate token per person. Never send an owner token to a viewer. A writable [Zellij Web](https://zellij.dev/documentation/web-client#security-considerations-and-recommendations) session gives shell access as its Linux user. File requests in [Tickify #255](https://github.com/stage-crew/tickify/issues/255). If the timestamp is more than two minutes old, treat the viewer as stale.
 
