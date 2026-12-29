@@ -16,6 +16,13 @@ variable "viewer" {
   nullable = false
 }
 
+variable "owner_also" {
+  description = "Further exact emails allowed to the owner console, but not to Orca"
+  type        = list(string)
+  default     = []
+  nullable    = false
+}
+
 variable "team_name" {
   description = "The team's prefix at cloudflareaccess.com"
   type        = string
@@ -39,8 +46,10 @@ data "cloudflare_zone" "domain" {
 locals {
   account = data.cloudflare_zone.domain.account.id
   consoles = {
-    owner  = { host = "n9.audacioustux.com", email = var.owner }
-    viewer = { host = "tickify-n9.audacioustux.com", email = var.viewer }
+    owner  = { host = "n9.audacioustux.com", emails = tolist(concat([var.owner], var.owner_also)), service = "unix:/run/n9-owner-gateway/http.sock" }
+    viewer = { host = "tickify-n9.audacioustux.com", emails = tolist([var.viewer]), service = "unix:/run/n9-viewer-gateway/http.sock" }
+    # Desktop pairs with the server through a local cloudflared access tcp listener.
+    orca = { host = "orca.audacioustux.com", emails = tolist([var.owner]), service = "tcp://127.0.0.1:6768" }
   }
 }
 
@@ -56,11 +65,11 @@ resource "cloudflare_zero_trust_access_application" "console" {
     name       = "n9-${each.key}"
     decision   = "allow"
     precedence = 1
-    include    = [{ email = { email = each.value.email } }]
+    include    = [for email in each.value.emails : { email = { email = email } }]
   }]
   lifecycle {
     precondition {
-      condition     = lower(trimspace(var.owner)) != lower(trimspace(var.viewer)) && alltrue([for c in values(local.consoles) : can(regex("^[^@\\s]+@[^@\\s]+$", c.email))])
+      condition     = lower(trimspace(var.owner)) != lower(trimspace(var.viewer)) && alltrue([for email in flatten([for c in values(local.consoles) : c.emails]) : can(regex("^[^@\\s]+@[^@\\s]+$", email))])
       error_message = "Provide distinct exact email addresses for the owner and project viewer."
     }
   }
@@ -79,7 +88,7 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "console" {
   config = {
     ingress = concat([for role, c in local.consoles : {
       hostname = c.host
-      service  = "unix:/run/n9-${role}-gateway/http.sock"
+      service  = c.service
       origin_request = {
         access = {
           required  = true

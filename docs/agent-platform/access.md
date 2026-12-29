@@ -7,6 +7,15 @@
 
 Use a separate token per person. Never send an owner token to a viewer. A writable [Zellij Web](https://zellij.dev/documentation/web-client#security-considerations-and-recommendations) session gives shell access as its Linux user. File requests in [Tickify #255](https://github.com/stage-crew/tickify/issues/255). If the timestamp is more than two minutes old, treat the viewer as stale.
 
+## Orca Desktop (owner only)
+
+Orca gives the paired desktop shell access as `dev`. `orca.audacioustux.com` is a TCP tunnel, not a website. Keep the server on `127.0.0.1:6768` and use a separate pairing for each trusted device.
+
+1. On n9 as `dev`, check `systemctl --user is-active orca-n9.service` and `orca-ide status`. Sign in **on n9** with `orca-ide account add --agent claude` or `orca-ide account add --agent codex`. Complete any browser approval privately. Check `orca-ide account list`.
+2. On the desktop, keep `cloudflared access tcp --hostname orca.audacioustux.com --url 127.0.0.1:6768` running. Stop if that port is in use. Approve Cloudflare Access in the browser when the desktop connects.
+3. In a private n9 terminal run `orca-ide pair --address 127.0.0.1`. Paste the link only into **Settings → Remote hosts → Add server** on that desktop. Name it `n9`, then set **New projects open on** to `n9`. Skip local provider imports.
+4. Open an n9 project. In its terminal, `pwd` should point into `/srv/n9/dev/workspaces` for the coordinator checkout. If the connection drops, reconnect the tunnel before reopening the project. Existing jobs run on n9.
+
 ## Access checks
 
 ```mermaid
