@@ -17,7 +17,7 @@ variable "viewer" {
 }
 
 variable "owner_also" {
-  description = "Further exact emails allowed to the owner console, but not to T3 Code"
+  description = "Further exact emails allowed to the owner console, but not to Orca"
   type        = list(string)
   default     = []
   nullable    = false
@@ -48,8 +48,8 @@ locals {
   consoles = {
     owner  = { host = "n9.audacioustux.com", emails = tolist(concat([var.owner], var.owner_also)), service = "unix:/run/n9-owner-gateway/http.sock" }
     viewer = { host = "tickify-n9.audacioustux.com", emails = tolist([var.viewer]), service = "unix:/run/n9-viewer-gateway/http.sock" }
-    # T3 Code pairs each device itself, so it needs no gateway of its own.
-    t3 = { host = "t3.audacioustux.com", emails = tolist([var.owner]), service = "http://127.0.0.1:3773" }
+    # Desktop pairs with the server through a local cloudflared access tcp listener.
+    orca = { host = "orca.audacioustux.com", emails = tolist([var.owner]), service = "tcp://127.0.0.1:6768" }
   }
 }
 
