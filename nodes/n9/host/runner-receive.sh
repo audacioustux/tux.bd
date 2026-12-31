@@ -5,8 +5,8 @@
 #   OWNER/REPO REPO_ID RUN_ID SHA CHECK_RUN_ID   ready, once a runner is proven
 #   claim                                        claimed
 #   the encoded_jit_config GitHub issued         delivered
-#   seen                                         (nothing; the job goes on alone)
-# Ending in any other way, killed included, ends the runner.
+#   seen                                         alone: the job goes on by itself
+# Ending before that, killed included, ends the runner.
 set -euo pipefail
 umask 077
 trap '' PIPE # the operator may be gone; there is still a runner to stop
@@ -81,3 +81,4 @@ echo delivered
   fail 'GitHub was not seen to give this runner its job. Stopping it.'
 { echo seen >&7; } 2>/dev/null || true # it may have finished by now
 started=
+echo alone || true # whether or not the operator still hears it

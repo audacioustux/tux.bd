@@ -21,6 +21,22 @@ class Uncertain(Exception):
     """GitHub may have registered a runner, so nothing may be tried again."""
 
 
+ENDINGS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+
+
+def ignore_endings():
+    for name in ENDINGS:
+        signal.signal(name, signal.SIG_IGN)
+
+
+def interrupted(*_):
+    """Once. What follows stops the runner, takes a minute at most and must not
+    be cut short by an impatient second one."""
+    ignore_endings()
+    print('Interrupted. Closing the connection; n9 may take 20 seconds to stop the runner.', file=sys.stderr, flush=True)
+    raise KeyboardInterrupt
+
+
 def require(ok, message):
     if not ok:
         raise AdmissionError(message)
@@ -123,6 +139,8 @@ class Receiver:
     holds n9's slot and a proven runner, and stops both if the connection ends
     before it was told that GitHub gave the runner its job."""
 
+    alone = False  # n9 said that the job goes on without this connection
+
     def __init__(self):
         # A process group of its own, to end ssh and its tunnel together.
         self.process = subprocess.Popen([Path(__file__).resolve().parents[2] / 'nodes/n9/n9.sh', 'runner'],
@@ -149,15 +167,15 @@ class Receiver:
         require(got.decode() == answer + '\n', 'n9 gave an unexpected answer.')
 
     def leave(self):
-        """The job goes on without this connection."""
-        self.process.stdin.write(b'seen\n')
-        self.process.stdin.close()
-        require(self.process.wait(15) == 0, 'n9 had already given up.')
+        """How long the connection takes to close says nothing about the job."""
+        self.ask('seen', 'alone', 15)
+        self.alone = True
 
     def __exit__(self, *_):
+        ignore_endings()
         self.process.stdin.close()
         try:
-            self.process.wait(30)  # n9 may take 20 to stop the runner
+            self.process.wait(2 if self.alone else 30)  # n9 may take 20 to stop the runner
         except subprocess.TimeoutExpired:
             pass
         # Whatever is left could still deliver what was sent.
@@ -169,15 +187,28 @@ class Receiver:
         self.process.stdout.close()
 
 
+UNTOUCHED = 'Nothing was used up by this attempt.'
+CLAIMED = 'This attempt did not ask GitHub for a runner, but the dispatch is used up. Use a new one.'
+STOPPING = ('GitHub may have a runner for this dispatch. n9 stops its own within three minutes. '
+            'Check the run, remove a leftover runner in GitHub, and use a new dispatch. Never repeat this one.')
+RUNNING = ('GitHub gave the job to runner {}, but n9 did not confirm that it goes on. It may run for up to '
+           '15 minutes. Look at it in GitHub before anything else. Never repeat this dispatch.')
+
+
 def run_on_n9(admission, authorized, issue, claimed):
-    with Receiver() as n9:
-        n9.ask(admission.identity, 'ready', 120)
-        deadline = time.monotonic() + 60  # until n9 gives up
-        require(authorized() == admission, 'The dispatch has changed.')
-        require(deadline - time.monotonic() > 30, 'GitHub answers too slowly. Nothing was used up.')
-        claimed()
-        n9.ask('claim', 'claimed', 10)
-        try:
+    for ending in ENDINGS:
+        signal.signal(ending, interrupted)
+    state = UNTOUCHED  # what is true should it end here
+    try:
+        with Receiver() as n9:
+            n9.ask(admission.identity, 'ready', 120)
+            deadline = time.monotonic() + 60  # until n9 gives up
+            require(authorized() == admission, 'The dispatch has changed.')
+            require(deadline - time.monotonic() > 30, 'GitHub answers too slowly.')
+            state = CLAIMED
+            claimed()
+            n9.ask('claim', 'claimed', 10)
+            state = STOPPING
             runner, registration = issue()
             n9.ask(registration, 'delivered', 15)
             deadline = time.monotonic() + 60
@@ -189,10 +220,12 @@ def run_on_n9(admission, authorized, issue, claimed):
                     pass  # one failed look says nothing about the job
                 require(time.monotonic() < deadline, 'GitHub did not show the job on this runner in 60 seconds.')
                 time.sleep(2)
+            state = RUNNING.format(runner)
             n9.leave()
-        except (Exception, KeyboardInterrupt) as exc:
-            # A CalledProcessError names only the command, never the registration.
-            raise Uncertain(str(exc) or type(exc).__name__) from None
+    except (Exception, KeyboardInterrupt) as exc:
+        # A CalledProcessError names only the command, never the registration.
+        why = f'{exc or type(exc).__name__} {state}'
+        raise (AdmissionError if state in (UNTOUCHED, CLAIMED) else Uncertain)(why) from None
     print(f'GitHub gave the job to runner {runner}. The outcome is in GitHub.')
 
 
@@ -249,9 +282,9 @@ if __name__ == '__main__':
     except AdmissionError as exc:
         sys.exit(str(exc))
     except Uncertain as exc:
-        print(f'Uncertain: {exc}\nGitHub may have a runner for this dispatch. n9 stops its own within two minutes. '
-              'Check the run, remove a leftover runner in GitHub, and use a new dispatch. Never repeat this one.',
-              file=sys.stderr)
+        print(f'Uncertain: {exc}', file=sys.stderr)
         sys.exit(3)
+    except KeyboardInterrupt:
+        sys.exit('Interrupted. Check GitHub and the runner before a new attempt.')
     except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError):
         sys.exit('Admission or delivery failed. Check GitHub access, runner records and n9 status before a new dispatch.')
