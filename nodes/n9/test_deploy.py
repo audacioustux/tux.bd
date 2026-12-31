@@ -382,7 +382,7 @@ class Found(Case):
     """Which build of GitHub's is taken for a commit."""
 
     def find(self, runs=None, artifacts=None):
-        run_ = {"id": 5, "path": ".github/workflows/n9-system.yml", "event": "push", "head_branch": "main", "head_sha": REV,
+        run_ = {"id": 5, "path": ".github/workflows/checks.yml", "event": "push", "head_branch": "main", "head_sha": REV,
                 "conclusion": "success", "repository": {"id": 1}, "head_repository": {"id": 1}}
         artifact = {"id": 7, "name": "n9-system", "expired": False, "digest": "sha256:" + "b" * 64}
         (W / "runs").write_text(json.dumps({"workflow_runs": [{**run_, **change} for change in (runs if runs is not None else [{}])]}))
@@ -403,7 +403,7 @@ class Found(Case):
     def test_no_other_build(self):
         for runs, artifacts in (
             ([], None), ([{"head_sha": "c" * 40}], None), ([{"conclusion": "failure"}], None), ([{"head_branch": "topic"}], None),
-            ([{"event": "pull_request"}], None), ([{"path": ".github/workflows/checks.yml"}], None), ([{"head_repository": {"id": 2}}], None),
+            ([{"event": "pull_request"}], None), ([{"path": ".github/workflows/other.yml"}], None), ([{"head_repository": {"id": 2}}], None),
             (None, []), (None, [{"expired": True}]), (None, [{"name": "other"}]), (None, [{"digest": None}]), (None, [{}, {}]),
         ):
             with self.subTest(runs=runs, artifacts=artifacts):
