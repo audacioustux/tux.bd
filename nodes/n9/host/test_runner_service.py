@@ -393,13 +393,17 @@ class Service(Case):
         self.assertEqual(list(self.told()), ["session", "closed"], "the listener was cut off")
 
     def test_a_frozen_connection_starts_nothing_later(self):
+        # Where no runner waits for its registration, this fails in waiting().
+        # The late delivery itself shows once issue.py ends only its script
+        # and not the connection below it.
         operator = self.waiting()
         frozen = ssh()
         self.assertTrue(frozen)
         for pid in frozen:
             os.kill(pid, signal.SIGSTOP)
         REPLY.touch()
-        self.uncertain(operator)
+        with self.subTest("reported"):  # and go on, to see what comes later
+            self.uncertain(operator)
         for pid in frozen:  # were it still there, it would now deliver
             try:
                 os.kill(pid, signal.SIGCONT)
@@ -488,6 +492,7 @@ class Service(Case):
         self.admitted("fill")
         self.ends(60)
         written = dict(item.split("=") for item in self.told().get("done", "").split())
+        self.assertEqual(written.pop("/dev", None), "0", "a disk without a limit")
         self.assertEqual({path for path, size in written.items() if 0 < int(size) <= 67108864}, {"/work", "/tmp", "/dev/shm"}, written)
 
     def test_a_job_that_takes_all_memory(self):
@@ -610,5 +615,6 @@ if __name__ == "__main__":
         case.addCleanup = lambda *args: None
         ISSUED.write_text("")
         case.admitted("stuck")
+        assert eventually(lambda: "job" in case.told()), "the job never started"
     else:
         unittest.main()

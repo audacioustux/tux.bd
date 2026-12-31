@@ -77,10 +77,10 @@ let
       setsid sleep infinity & # what a careless job leaves behind
       found=()
       escaped() { found+=("$1"); }
-      fill() { # how much of 200 MB fits
+      fill() { # how much of 200 MB fits; 0 where no file can be made
         head -c 200000000 /dev/zero > "$1/fill" || true
-        found+=("$1=$(stat -c %s "$1/fill")")
-        rm "$1/fill"
+        found+=("$1=$(stat -c %s "$1/fill" || echo 0)")
+        rm -f "$1/fill"
       }
       case $behaviour in
         hold) wait_for_stop ;;
@@ -243,7 +243,8 @@ pkgs.testers.runNixOSTest {
         # A shutdown in the middle of a job that will not stop, then a new start.
         machine.succeed(run + "hold-on" + seen)
         began = time.monotonic()
-        machine.succeed("systemctl poweroff --no-block")
+        # Later, or this command's own shell would end before it answers.
+        machine.succeed("systemd-run --on-active=2 systemctl poweroff")
         machine.wait_for_shutdown()
         took = time.monotonic() - began
         print(f"The shutdown took {took:.0f} seconds.")
