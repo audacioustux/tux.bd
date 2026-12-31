@@ -66,10 +66,13 @@ def ip(*args):
 def serve(listener):
     """Say which address was reached, then echo."""
     def one(c):
-        with c:
-            c.sendall(f"{c.getsockname()[0]}\n".encode())
-            while data := c.recv(65536):
-                c.sendall(data)
+        try:
+            with c:
+                c.sendall(f"{c.getsockname()[0]}\n".encode())
+                while data := c.recv(65536):
+                    c.sendall(data)
+        except ConnectionError:
+            pass  # runner-listen.sh hangs up before it has read that line
 
     def loop():
         while True:
