@@ -125,7 +125,9 @@ class Prebuilt(Case):
         self.cache = f"file://{W}/cache"
 
     def nix(self):
-        return {"NIX_REMOTE": f"local?root={self.store}", "NIX_CONFIG": f"substituters = {self.cache}\nbuild-users-group ="}
+        # This store could compile, as n9's can.
+        return {"NIX_REMOTE": f"local?root={self.store}", "NIX_CONFIG": f"substituters = {self.cache}\nbuild-users-group =\n"
+                "sandbox = false\nfilter-syscalls = false\nrequire-drop-supplementary-groups = false"}
 
     def valid(self, path):
         return subprocess.run(["nix-store", "--check-validity", path], env={**os.environ, **self.nix()}, stderr=subprocess.DEVNULL).returncode == 0
@@ -173,6 +175,10 @@ class Prebuilt(Case):
         self.assertTrue(self.valid(FIX["recipe"]), "n9 would not know how to")
         self.refused(self.preview(self.without_own), "Refused", FIX["own"])
         self.assertFalse(self.valid(FIX["own"]), "it was compiled")
+        # Asked to, this store does it, so the refusal is deploy.sh's doing.
+        subprocess.run(["nix-store", "--realise", FIX["recipe"]], env={**os.environ, **self.nix()}, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, check=True)
+        self.assertTrue(self.valid(FIX["own"]))
 
     def test_other_bytes_are_refused_unread(self):
         self.refused(self.preview(digest="0" * 64), "Refused")
