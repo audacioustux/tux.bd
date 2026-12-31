@@ -26,7 +26,7 @@ API = GITHUB / "api"  # where the VM's `gh` asks
 REPLY = GITHUB / "reply"  # it answers a request for a registration once this exists
 DOWN = GITHUB / "down"  # its names do not resolve while this exists
 PUBLIC, RESOLVER = "203.0.113.10", "169.254.169.253"
-UNITS = ["ci-pilot.service", "ci-pilot-smoke.service", "ci-egress.service", "ci-egress.socket"]
+UNITS = ["ci-pilot.service", "ci-pilot-smoke.service", "ci-egress.service", "ci-egress.socket", "ci-memory.service"]
 INACTIVE = ("inactive", "failed")
 RUNS = itertools.count(int(time.time()))  # none twice, also not in the next process
 
@@ -469,6 +469,18 @@ class Service(Case):
         self.admitted("hold")
         self.ends(30)
         self.assertEqual(show("ci-pilot.service", "Result"), "timeout")
+        self.assertEqual(list(self.told()), ["session", "job", "done", "closed"], "the listener was cut off")
+
+    def test_the_runner_ends_when_n9_gets_short_of_memory(self):
+        # test_runner_memory.py has the amounts.
+        says = Path("/run/n9-says/meminfo")
+        self.admitted("hold")
+        self.assertTrue(eventually(lambda: "job" in self.told()), "the job never started")
+        try:
+            says.write_text("MemAvailable: 12000000 kB\n")
+            self.ends(15)
+        finally:
+            says.write_text("MemAvailable: 33554432 kB\n")
         self.assertEqual(list(self.told()), ["session", "job", "done", "closed"], "the listener was cut off")
 
     def test_a_stop_ends_in_20_seconds(self):

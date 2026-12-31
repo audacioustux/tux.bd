@@ -1,4 +1,4 @@
-{ pkgs, lib, ... }:
+{ config, pkgs, lib, ... }:
 
 let
   runner = pkgs.callPackage ./approved-runner.nix { };
@@ -42,6 +42,9 @@ let
   closure = pkgs.closureInfo { rootPaths = [ tools check listen smoke ]; };
   sandbox = pkgs.writeShellScript "runner-sandbox" (builtins.readFile ./runner-sandbox.sh);
   stop = pkgs.writeShellScript "runner-stop" (builtins.readFile ./runner-stop.sh);
+  # Half as much again as earlyoom leaves.
+  memory = pkgs.writeShellScriptBin "runner-memory" (
+    "percent=${toString (config.services.earlyoom.freeMemThreshold * 3 / 2)}\n" + builtins.readFile ./runner-memory.sh);
   input = "/run/ci-input/n9";
   pilot = mode: {
     description = "Run a disposable ARM CI ${mode}";
@@ -130,10 +133,26 @@ in
   # Neither unit is wanted by boot, a timer, or an activation script.
   systemd.services.ci-pilot = pilot "start" // {
     requires = [ "ci-egress.socket" ];
-    bindsTo = [ "n9-volume.service" ];
+    bindsTo = [ "n9-volume.service" "ci-memory.service" ];
     # Stop the runner before its broker without starting the broker at boot.
-    after = [ "ci-egress.socket" "ci-egress.service" "n9-volume.service" ];
+    after = [ "ci-egress.socket" "ci-egress.service" "n9-volume.service" "ci-memory.service" ];
     unitConfig.AssertPathExists = [ "${input}/job" "${input}/registration" "${input}/ready" ];
+  };
+  # Not in ci.slice: it must get its turn when n9 is busy.
+  systemd.services.ci-memory = {
+    description = "Stop the CI runner before n9 runs short of memory";
+    unitConfig = { StopWhenUnneeded = true; RefuseManualStart = true; };
+    path = [ pkgs.coreutils ];
+    serviceConfig = {
+      Type = "exec";
+      ExecStart = "${lib.getExe memory} watch";
+      DynamicUser = true;
+      PrivateNetwork = true;
+      CapabilityBoundingSet = "";
+      InaccessiblePaths = [ "-/srv/n9" ];
+      MemoryMax = "32M";
+      TasksMax = 8;
+    };
   };
   systemd.services.ci-pilot-smoke = lib.recursiveUpdate (pilot "smoke") {
     serviceConfig = {
@@ -150,7 +169,7 @@ in
   };
   environment.systemPackages = [ (pkgs.writeShellApplication {
     name = "ci-receive";
-    runtimeInputs = with pkgs; [ coreutils util-linux gawk systemd ];
+    runtimeInputs = with pkgs; [ coreutils util-linux systemd memory ];
     text = builtins.readFile ./runner-receive.sh;
   }) ];
 }

@@ -29,8 +29,8 @@ fi
 # The job writes only to memory. These are what the projects here need left.
 (( $(df -B1 --output=avail /srv/n9 | tail -1) >= 40000000000 )) ||
   fail 'Less than 40 GB of the workspace disk is free.'
-(( $(awk '$1 == "MemAvailable:" { print $2 }' /proc/meminfo) >= 24 << 20 )) ||
-  fail 'Less than 24 GiB of memory is available.'
+(( $(runner-memory) >= 12 << 20 )) ||
+  fail 'Too little memory is available: the job may take 12 GiB, and n9 must keep its reserve.'
 # 16 CPUs, of which the job may take four.
 read -r one five _ < /proc/loadavg
 (( ${one%.*} < 12 && ${five%.*} < 12 )) || fail "Too busy: the load is $one, and $five over five minutes."

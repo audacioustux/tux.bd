@@ -204,7 +204,9 @@ pkgs.testers.runNixOSTest {
         '';
       };
       # What n9 says of its memory and load, to SSH sessions and so to the
-      # receiver. A mount over the units' own /proc would break what is tested.
+      # receiver, and to the watcher. A mount over the /proc of the runner's own
+      # units would break what is tested.
+      ci-memory.serviceConfig.BindReadOnlyPaths = [ "/run/n9-says/meminfo:/proc/meminfo" ];
       sshd = {
         preStart = lib.mkBefore ''
           mkdir -p /run/n9-says
