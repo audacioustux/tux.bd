@@ -91,6 +91,8 @@ def gh(path, behaviour, body):
         run = int(name.split("-")[-1])
         return {"runner": {"id": 1000 + run, "name": name},
                 "encoded_jit_config": registration(run, behaviour)}
+    if path.startswith("repos/actions/runner/releases"):
+        return [{"tag_name": "v" + os.environ["RUNNER_VERSION"], "published_at": "2026-12-16T14:41:58Z", "draft": False, "prerelease": False}]
     run = int((re.search(r"/runs/(\d+)", path) or [0, 0])[1])
     told = events(run)
     job = {"name": "arm", "status": "queued", "run_id": run, "run_attempt": 1, "head_sha": SHA, "labels": ["n9-project-pilot"],

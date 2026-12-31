@@ -97,7 +97,15 @@ Use an image with the [project unit](host/workspace.nix) and the verified worksp
 
 ## ARM runner pilot
 
-The pilot is off by default. It runs one reviewed job, not pull requests or regular CI. A label is not an authorization. The GitHub group must select just the intended private repository. Use a separate group for each repository. If the group restricts workflows, allow its `runner-pilot.yml` on `main`. Review the workflow and the full commit on `main` before dispatching it. Use a supported runner version; do not allow automatic updates to replace the reviewed worker.
+The pilot is off by default. It runs one reviewed job, not pull requests or regular CI. A label is not an authorization. The GitHub group must select just the intended private repository. Use a separate group for each repository. If the group restricts workflows, allow its `runner-pilot.yml` on `main`. Review the workflow and the full commit on `main` before dispatching it. Do not allow automatic updates to replace the reviewed worker.
+
+**The runner's version is ours to update.** GitHub gives a runner no jobs once a newer version has been out for 63 days, or sooner after a critical security update. `issue.py` compares the two at every run, warns from day 30 and refuses from day 55. To update, set the new `version` and an empty `hash` in `host/runner-version.json` and run this from the repository root. It names the right hash; enter it and run it again, and it writes `host/runner-deps.json` (about 1 GB of downloads):
+
+```sh
+$(nix-build --no-out-link -A fetch-deps -E '(builtins.getFlake "path:${toString ./nodes/n9}").inputs.nixpkgs.legacyPackages.${builtins.currentSystem}.callPackage ./nodes/n9/host/approved-runner.nix { }')
+```
+
+Read the release's changes to `src/Runner.Worker/JobRunner.cs`, where our check of the job is added. The `n9` job of the `checks` workflow then builds it on ARM and runs GitHub's tests with ours.
 
 1. Run `task n9:check` and, on Linux with unprivileged user namespaces, `task n9:check-runner`. The latter exercises the broker, address rules, listener and system call filter against a private test network. With KVM, `task n9:check-service` puts jobs, stops and failures through the real units in a virtual machine with a stand-in for GitHub; it takes about 20 minutes and 1 GB of memory. None of them registers a runner. After an approved host deployment, run `systemctl start ci-pilot-smoke` on n9 and inspect `journalctl -u ci-pilot-smoke`. This tests the isolated toolchain, not GitHub or the broker.
 2. For an approved manual dispatch, from the operator checkout run `python3 roles/ci-runner/issue.py OWNER/REPO GROUP_ID RUN_ID FULL_SHA`. Check the proposed runner and the repository, run, commit and check IDs against the queued ARM job. Stop if anything differs. The dry run does not reserve the job or check host capacity.

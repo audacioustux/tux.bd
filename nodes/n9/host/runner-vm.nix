@@ -11,7 +11,7 @@ let
   inherit (inputs.nixpkgs) lib;
   pkgs = inputs.nixpkgs.legacyPackages.${builtins.currentSystem}.extend (_: prev: lib.optionalAttrs (!real) {
     # What approved-runner.nix needs of the real package.
-    github-runner = prev.stdenv.mkDerivation {
+    github-runner = lib.makeOverridable (_: prev.stdenv.mkDerivation {
       name = "stand-in-runner";
       src = prev.runCommand "stand-in-source" { } ''
         mkdir -p $out/src/Runner.Worker $out/src/Test/L0/Worker
@@ -21,7 +21,7 @@ let
       postPatch = "";
       preCheck = "";
       installPhase = "install -D ${lib.getExe listener} $out/bin/Runner.Listener";
-    };
+    }) { };
   });
   keys = import "${inputs.nixpkgs}/nixos/tests/ssh-keys.nix" pkgs;
   test = ./test_runner_service.py;
@@ -154,6 +154,7 @@ let
       "nodes/n9/n9.sh"
       "nodes/n9/access.sh"
       "nodes/n9/deploy.sh"
+      "nodes/n9/host/runner-version.json"
       "roles/ci-runner/issue.py"
     ]);
   };
@@ -192,6 +193,7 @@ pkgs.testers.runNixOSTest {
         wantedBy = [ "multi-user.target" ];
         after = [ "network.target" ];
         path = with pkgs; [ iproute2 openssl python3 ];
+        environment.RUNNER_VERSION = (lib.importJSON (tree + "/nodes/n9/host/runner-version.json")).version;
         script = ''
           ip netns add github
           ip link add host0 type veth peer name github0 netns github

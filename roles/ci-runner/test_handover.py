@@ -26,7 +26,10 @@ if path.endswith('generate-jitconfig'):
     open(state + '/asked', 'w').close()
     print(json.dumps({'runner': {'id': 5, 'name': name}, 'encoded_jit_config': 'c3ludGhldGlj'}))
     sys.exit()
+version = json.load(open(state + '/nodes/n9/host/runner-version.json'))['version']
 print(json.dumps({
+    'repos/actions/runner/releases?per_page=100': [
+        {'tag_name': 'v' + version, 'published_at': '2026-12-16T14:41:58Z', 'draft': False, 'prerelease': False}],
     group: {'id': 8, 'visibility': 'selected', 'inherited': False, 'allows_public_repositories': False,
             'restricted_to_workflows': False},
     group + '/repositories': {'total_count': 1, 'repositories': [repo]},
@@ -71,6 +74,8 @@ class Operator:
             file.chmod(0o755)
         (self.dir / 'roles/ci-runner').mkdir(parents=True)
         shutil.copy(HERE / 'issue.py', self.dir / 'roles/ci-runner')
+        (self.dir / 'nodes/n9/host').mkdir()
+        shutil.copy(HERE.parents[1] / 'nodes/n9/host/runner-version.json', self.dir / 'nodes/n9/host')
         self.process = subprocess.Popen(
             [sys.executable, '-B', self.dir / 'roles/ci-runner/issue.py', 'company/project', '8', '15', SHA, '--start'],
             env={**os.environ, 'PATH': f'{self.dir}/bin:{os.environ["PATH"]}', 'STATE': str(self.dir), 'N9': n9,

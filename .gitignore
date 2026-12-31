@@ -19,6 +19,7 @@
 *.key
 *.json
 !roles/spot/lanes.json
+!nodes/n9/host/runner-*.json
 
 # App databases
 *.db

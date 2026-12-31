@@ -2,6 +2,7 @@
 """Issue one GitHub JIT configuration from the operator account, never the CI host."""
 import argparse
 from dataclasses import dataclass
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -11,6 +12,9 @@ import signal
 import subprocess
 import sys
 import time
+
+
+ROOT = Path(__file__).resolve().parents[2]
 
 
 class AdmissionError(Exception):
@@ -113,6 +117,31 @@ def authorize(get, repo, group, run_id, sha, target='n9'):
     }, path + '/attempts/1/jobs', job['check_run_url'])
 
 
+def pinned_version():
+    return json.loads((ROOT / 'nodes/n9/host/runner-version.json').read_text())['version']
+
+
+def outdated(get, version, now):
+    """What to warn of, if anything. GitHub gives a runner no jobs once the next
+    version has been out for 63 days, and sooner after a security update."""
+    def number(name):
+        return tuple(int(part) for part in name.split('.'))
+
+    out = {number(release['tag_name'].removeprefix('v')): release
+           for release in get('repos/actions/runner/releases?per_page=100')
+           if not release['draft'] and not release['prerelease']}
+    require(number(version) in out, f'GitHub lists no release {version} of its runner.')
+    newer = [release for name, release in out.items() if name > number(version)]
+    if not newer:
+        return None
+    first = min(newer, key=lambda release: release['published_at'])
+    days = (now - datetime.fromisoformat(first['published_at'])).days
+    said = (f'Runner {version} is getting too old: {first["tag_name"]} came out {days} days ago, and GitHub gives '
+            f'older ones no jobs after 63. Update it as nodes/n9/README.md says.')
+    require(days < 55, said)
+    return said if days >= 30 else None
+
+
 def given_to(get, admission):
     """The ID of the runner GitHub gave the approved job to, if any yet."""
     return next((job.get('runner_id') for job in get(admission.jobs)['jobs']
@@ -143,7 +172,7 @@ class Receiver:
 
     def __init__(self):
         # A process group of its own, to end ssh and its tunnel together.
-        self.process = subprocess.Popen([Path(__file__).resolve().parents[2] / 'nodes/n9/n9.sh', 'runner'],
+        self.process = subprocess.Popen([ROOT / 'nodes/n9/n9.sh', 'runner'],
                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0,
                                         start_new_session=True)
 
@@ -256,9 +285,12 @@ def main():
         return authorize(github, repo, args.group, args.run, args.sha, args.target)
 
     admission = authorized()
+    warning = outdated(github, pinned_version(), datetime.now(timezone.utc))
     request = admission.request
     print(json.dumps({'request': request, 'identity': admission.identity, 'start': args.start}),
           flush=True)
+    if warning:
+        print(f'Warning: {warning}', file=sys.stderr, flush=True)
     if not args.start:
         return
 

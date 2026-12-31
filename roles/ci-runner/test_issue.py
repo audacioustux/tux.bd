@@ -1,9 +1,14 @@
+import contextlib
+from datetime import datetime, timedelta, timezone
+import io
 import shutil
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
+import issue
 from issue import AdmissionError, authorize, claim
 
 
@@ -124,3 +129,77 @@ class Admission(unittest.TestCase):
             with self.subTest(field=field):
                 self.assertNotEqual(check({**fields, field: 'wrong'}), 0)
                 self.assertNotEqual(check({k: v for k, v in fields.items() if k != field}), 0)
+
+    def dry_run(self, days, *more):
+        """What main says when the next runner version is this old."""
+        def get(path, body=None):
+            if path.startswith('repos/actions/runner/releases'):
+                return releases(datetime.now(timezone.utc) - timedelta(days=days, minutes=1), issue.pinned_version())
+            return self.responses[path]
+
+        said = io.StringIO()
+        with (mock.patch.object(issue, 'github', get), mock.patch.object(issue, 'run_on_n9') as started,
+              mock.patch('sys.argv', ['issue.py', self.repo, '8', '15', self.sha, *more]),
+              contextlib.redirect_stdout(said), contextlib.redirect_stderr(said)):
+            try:
+                issue.main()
+            except AdmissionError as exc:
+                return str(exc), False, started.called
+        return said.getvalue(), True, started.called
+
+    def test_every_run_looks_at_the_runners_age(self):
+        said, went_on, _ = self.dry_run(29)
+        self.assertTrue(went_on)
+        self.assertNotIn('99.0.0', said)
+        for more in ((), ('--start',)):
+            with self.subTest(more=more):
+                said, went_on, started = self.dry_run(30, *more)
+                self.assertIn('99.0.0', said)
+                self.assertEqual((went_on, started), (True, bool(more)))
+                said, went_on, started = self.dry_run(55, *more)
+                self.assertIn('99.0.0', said)
+                self.assertEqual((went_on, started), (False, False))
+
+
+def releases(newer, version='2.9.1'):
+    """GitHub's list, newest first, where 99.0.0 is the first after `version`."""
+    def one(name, when, **more):
+        return {'tag_name': f'v{name}', 'published_at': f'{when:%Y-%m-%dT%H:%M:%SZ}', 'draft': False, 'prerelease': False, **more}
+    day = timedelta(days=1)
+    return [one('99.1.0', newer + 20 * day), one('99.0.0', newer), one('98.0.0', newer - 9 * day, prerelease=True),
+            {**one('97.0.0', newer, draft=True), 'published_at': None}, one(version, newer - 40 * day), one('1.10.0', newer - 90 * day)]
+
+
+class Age(unittest.TestCase):
+    """GitHub gives a version no jobs 63 days after the next one came out."""
+    now = datetime(2027, 3, 1, 12, tzinfo=timezone.utc)
+
+    def look(self, listed, version='2.9.1'):
+        return issue.outdated(lambda path: listed, version, self.now)
+
+    def test_warns_from_day_30_and_refuses_from_day_55(self):
+        second = timedelta(seconds=1)
+        for days, warned in ((0, False), (30, True), (55, None)):
+            with self.subTest(days=days):
+                for age, expected in ((timedelta(days=days), warned), (timedelta(days=days) - second, {0: False, 30: False, 55: True}[days])):
+                    listed = releases(self.now - age)
+                    if expected is None:
+                        with self.assertRaisesRegex(AdmissionError, '99.0.0.*55 days'):
+                            self.look(listed)
+                    else:
+                        self.assertEqual(bool(self.look(listed)), expected, age)
+
+    def test_the_newest_is_never_too_old(self):
+        self.assertIsNone(self.look(releases(self.now - timedelta(days=400)), '99.1.0'))
+
+    def test_versions_are_numbers(self):
+        # 2.10 came after 2.9, though not in the alphabet.
+        listed = releases(self.now - timedelta(days=40), '2.10.0')
+        listed.append({**listed[-1], 'tag_name': 'v2.9.0'})
+        self.assertIn('99.0.0', self.look(listed, '2.10.0'))
+        self.assertIsNone(self.look(listed[-3:], '2.10.0'))
+
+    def test_a_version_github_does_not_list_is_refused(self):
+        for version in ('2.9.2', '98.0.0'):  # unknown, and not yet released
+            with self.subTest(version), self.assertRaisesRegex(AdmissionError, version):
+                self.look(releases(self.now), version)
