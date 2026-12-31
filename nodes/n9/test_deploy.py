@@ -407,7 +407,7 @@ class Found(Case):
         self.assertNotIn("secret-token", (W / "curl-args").read_text())
 
     def test_a_build_started_by_hand(self):
-        # GitHub keeps none longer than 90 days, and re-runs none after 30.
+        # A build is kept for 14 days, and GitHub re-runs none after 30.
         self.assertEqual(self.find([{"event": "workflow_dispatch"}])[0], 0)
 
     def test_the_latest_of_several(self):
