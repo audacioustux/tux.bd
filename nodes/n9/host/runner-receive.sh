@@ -79,5 +79,5 @@ unset registration
 echo delivered
 { IFS= read -r -t 75 -n 16 word && [[ $word == seen ]]; } ||
   fail 'GitHub was not seen to give this runner its job. Stopping it.'
-echo seen >&7 || true # it may have finished by now
+{ echo seen >&7; } 2>/dev/null || true # it may have finished by now
 started=

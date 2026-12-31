@@ -23,8 +23,9 @@ socat TCP4-LISTEN:3128,bind=127.0.0.1,reuseaddr,fork,max-children=32 \
     sleep 0.05
   done
   # Accepting the connection proves only that socat started. A refusal is the
-  # broker's own answer, without DNS or an upstream.
-  ask 5 'GET / HTTP/1.1' 'Host: readiness.invalid' || true
+  # broker's own answer, without DNS or an upstream. This first request also
+  # starts the broker, which takes seconds on a busy host.
+  ask 10 'GET / HTTP/1.1' 'Host: readiness.invalid' || true
   [[ $answer == 'HTTP/1.1 403 '* ]] || give_up 'The broker does not answer.'
   for attempt in 1 2 3; do
     if connect; then ask 6 'CONNECT api.github.com:443 HTTP/1.1' 'Host: api.github.com:443'; fi
