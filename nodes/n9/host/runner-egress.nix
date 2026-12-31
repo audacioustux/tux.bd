@@ -138,7 +138,11 @@ in
       # The same four CPUs as the runner; the others belong to timed checks.
       AllowedCPUs = "0-3";
       CPUQuota = "100%";
-      CPUWeight = 25;
+      Slice = "ci.slice";
+      # A line for each request, and a job can send them without end. journald
+      # allows several times the burst while its disk has room.
+      LogRateLimitIntervalSec = "20min";
+      LogRateLimitBurst = 500;
       MemoryMax = "128M";
       MemorySwapMax = 0;
       TasksMax = 8;

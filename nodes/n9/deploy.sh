@@ -25,12 +25,24 @@ guard() {
 }
 
 # A named unit outlives a dropped connection and excludes a second deploy. Its
-# output goes to the journal: writing to a closed SSH pipe would abort it.
+# output goes to the journal: writing to a closed SSH pipe would abort it. It
+# holds the CI runner's slot (runner-receive.sh) until the switch is over, so
+# that no job is cut off by it and none starts meanwhile.
 activate() {
   local status=0 since unit
   since=$(date '+%F %T')
-  systemd-run --unit=n9-deploy --collect --wait --quiet \
-    "$1/bin/switch-to-configuration" test || status=$?
+  # shellcheck disable=SC2016 # for the unit's own shell
+  systemd-run --unit=n9-deploy --collect --wait --quiet --expand-environment=no \
+    "$(command -v flock)" --nonblock --close --conflict-exit-code 75 /run/ci-pilot.lock \
+    "$BASH" -c 'for unit in ci-pilot ci-pilot-smoke; do
+        state=$("$2" show -p ActiveState --value "$unit.service")
+        [[ $state == inactive || $state == failed ]] || exit 75
+      done
+      exec "$1/bin/switch-to-configuration" test' - "$1" "$(command -v systemctl)" || status=$?
+  if ((status == 75)); then
+    echo 'Refused: the CI runner has a job. Nothing was changed. Try again after it, or run: systemctl stop ci-pilot' >&2
+    return "$status"
+  fi
   journalctl --unit=n9-deploy --since="$since" --output=cat --no-pager
   echo "Now running $(readlink -f /run/current-system)"
   mountpoint /srv/n9 || status=1

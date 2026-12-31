@@ -7,6 +7,9 @@ tasks:
   check-runner:
     desc: Test the CI broker and listener offline on Linux with user namespaces
     cmd: python3 -B host/test_runner_egress.py
+  check-service:
+    desc: Put jobs, stops and failures through the runner's units in a VM (Linux with KVM, 20 minutes)
+    cmd: $(nix-build --no-out-link host/runner-vm.nix -A driver)/bin/nixos-test-driver
   image:
     desc: Build a private AMI at the reviewed revision (starts a paid builder)
     interactive: true

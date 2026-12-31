@@ -349,34 +349,40 @@ class Egress(unittest.TestCase):
         for word in ("secret", "example", "github.com", "githubusercontent", "windows", "pass", "10.0.0.9", "10-0-0-9", PUBLIC):
             self.assertNotIn(word, "".join(lines))
 
-    def test_registration_needs_a_reply_from_the_broker(self):
+    def test_registration_needs_a_way_to_github(self):
         # Exercise the actual listener wrapper with synthetic input and no GitHub connection.
         listener = Path("/run/Runner.Listener")
         listener.write_text(f'#!{FIX["bash"]}\n'
+                            '[[ ! -e /proc/self/fd/3 && ! -e /proc/self/fd/4 ]] || exit 3\n'
+                            '[[ $1 != --version ]] || exit 0\n'
                             '[[ $1 == run && $ACTIONS_RUNNER_INPUT_JITCONFIG == synthetic ]] || exit 2\n'
                             'echo registered\n')
         listener.chmod(0o700)
-        link = Path("/run/ci-proxy.sock")
+        link, registration, ready = Path("/run/ci-proxy.sock"), Path("/run/registration"), Path("/run/ready")
 
-        def start():
+        def start(line="synthetic\n"):
+            registration.write_text(line)
             env = {"PATH": f'/run:{Path(FIX["socat"]).parent}:{FIX["coreutils"]}'}
-            return subprocess.run(
+            result = subprocess.run(
                 [FIX["unshare"], "--net", "--pid", "--fork", FIX["bash"], "-ec",
-                 '"$1" link set lo up; exec "$2" "$3"', "-", FIX["ip"], FIX["bash"], HERE / "runner-listen.sh"],
-                env=env, input="synthetic\n", capture_output=True, text=True, timeout=12)
+                 '"$1" link set lo up; exec "$2" "$3" 3< "$4" 4> "$5"', "-", FIX["ip"], FIX["bash"], HERE / "runner-listen.sh",
+                 registration, ready], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=25)
+            return result.returncode, result.stdout, ready.read_text()
 
         try:
-            broken = start()  # socat listens, but has nowhere to forward to
-            self.assertNotEqual(broken.returncode, 0, broken.stdout)
-            self.assertEqual(broken.stdout, "")
+            # socat listens, but has nowhere to forward to.
+            self.assertEqual(start(), (1, "", "The broker does not answer.\n"))
             link.symlink_to(SOCK)
-            healthy = start()
-            self.assertEqual(healthy.returncode, 0, healthy.stderr)
-            self.assertEqual(healthy.stdout, "registered\n")
-            self.assertIn("denied status=403", self.logged(1)[0])
+            self.assertEqual(start(), (0, "registered\n", "ready\n"))
+            self.assertEqual([line.split("ci_egress: ")[1].split(" up=")[0] for line in self.logged(2)],
+                             ["denied status=403", "github status=200"])
+            self.assertEqual(start("synthetic"), (1, "", "ready\n"))  # cut short
+            # The broker answers, but may not reach GitHub.
+            subprocess.run([FIX["nft"], "insert", "rule", "inet", "ci-egress", "broker", "tcp", "dport", "443", "reject"], check=True)
+            self.assertEqual(start(), (1, "", "GitHub cannot be reached through the broker.\n"))
         finally:
-            link.unlink(missing_ok=True)
-            listener.unlink()
+            for path in (link, listener, registration, ready):
+                path.unlink(missing_ok=True)
 
     def test_from_a_namespace_without_a_network(self):
         # As in the runner's sandbox: socat on a private loopback, 3128.

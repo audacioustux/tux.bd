@@ -32,16 +32,21 @@ let
     pathsToLink = [ "/bin" ];
     paths = [ runner bun ] ++ (with pkgs; [ bash coreutils gitMinimal gawk gnugrep gnutar gzip socat which ]);
   };
+  filter = pkgs.runCommandCC "runner-filter" { buildInputs = [ pkgs.libseccomp ]; } ''
+    $CC -Wall -Wextra -Werror -o filter ${./runner-filter.c} -lseccomp
+    ./filter > $out
+  '';
   check = pkgs.writeShellScript "runner-check" ("set -- arm /etc/ci-job\n" + builtins.readFile ./runner-check.sh);
   listen = pkgs.writeShellScript "runner-listen" (builtins.readFile ./runner-listen.sh);
   smoke = pkgs.writeShellScript "runner-smoke" (builtins.readFile ./runner-smoke.sh);
   closure = pkgs.closureInfo { rootPaths = [ tools check listen smoke ]; };
   sandbox = pkgs.writeShellScript "runner-sandbox" (builtins.readFile ./runner-sandbox.sh);
+  stop = pkgs.writeShellScript "runner-stop" (builtins.readFile ./runner-stop.sh);
   input = "/run/ci-input/n9";
   pilot = mode: {
     description = "Run a disposable ARM CI ${mode}";
-    restartIfChanged = false;
-    path = [ pkgs.bubblewrap ];
+    restartIfChanged = false; # deploy.sh refuses while one runs
+    path = [ pkgs.bubblewrap pkgs.coreutils ];
     environment = {
       tools = "${tools}";
       closure = "${closure}/store-paths";
@@ -51,14 +56,26 @@ let
       check = "${check}";
       listen = "${listen}";
       smoke = "${smoke}";
+      stop = "${stop}";
+      filter = "${filter}";
+      # The job's disks, in bytes. They are memory, and count as the unit's.
+      work_size = "6442450944";
+      tmp_size = "536870912";
+      shm_size = "536870912";
     };
     serviceConfig = {
       Type = "exec";
       ExecStart = "${sandbox} ${mode}";
       Restart = "no";
-      KillMode = "control-group";
+      # Every end but the job's own goes through ExecStop: a stop, the time
+      # limit and a shutdown. Only the listener is told, and after 20 seconds
+      # all is killed: n9-volume unmounts everyone's disk only after this.
       RuntimeMaxSec = "15min";
-      TimeoutStopSec = "15s";
+      ExecStop = "${stop} $MAINPID";
+      TimeoutStopSec = "20s";
+      TimeoutStopFailureMode = "kill";
+      KillMode = "control-group";
+      KillSignal = "SIGKILL"; # of what is left once the listener has ended
       DynamicUser = true;
       UMask = "0077";
       NoNewPrivileges = true;
@@ -68,8 +85,14 @@ let
       ProtectHome = true;
       ProtectSystem = "strict";
       ProtectKernelModules = true;
-      ProtectKernelTunables = true;
-      ProtectKernelLogs = true;
+      # Not ProtectKernelTunables, ProtectKernelLogs or ProtectHostname: each
+      # covers a part of /proc, and the kernel then refuses bubblewrap a fresh
+      # one. The user has no rights to those parts, and this filter refuses the
+      # log. The calls it adds are bubblewrap's; runner-filter.c takes them
+      # from the job.
+      SystemCallFilter = [ "@system-service" "mount" "umount2" "pivot_root" "sethostname" ];
+      SystemCallErrorNumber = "EPERM";
+      SystemCallArchitectures = "native";
       ProtectControlGroups = true;
       RestrictRealtime = true;
       RestrictSUIDSGID = true;
@@ -81,17 +104,22 @@ let
       # Reserve the last four CPUs for the existing timed verification lane.
       AllowedCPUs = "0-3";
       CPUQuota = "400%";
-      CPUWeight = 25;
-      IOWeight = 25;
-      MemoryHigh = "10G";
+      Slice = "ci.slice";
+      CPUWeight = "idle"; # behind its own broker
       MemoryMax = "12G";
       MemorySwapMax = 0;
       TasksMax = 512;
-      OOMPolicy = "kill";
-      OOMScoreAdjust = 500;
+      # At the limit the kernel ends the greedy step, and GitHub hears of it.
+      # Should n9 itself run short, this goes before anyone's session.
+      OOMPolicy = "continue";
+      OOMScoreAdjust = 900;
     } // lib.optionalAttrs (mode == "start") {
       SupplementaryGroups = [ "ci-egress-clients" ];
-      LoadCredential = [ "jit:${input}/jit" "job:${input}/job" ];
+      LoadCredential = [ "job:${input}/job" ];
+      # Descriptors 3 and 4, from ci-receive and to it. The registration is
+      # never a file, an argument or a property of this unit.
+      OpenFile = [ "${input}/registration:registration:read-only" "${input}/ready:ready" ];
+      TimeoutStartSec = "10s";
       StandardOutput = "null";
       StandardError = "null";
     };
@@ -105,7 +133,7 @@ in
     bindsTo = [ "n9-volume.service" ];
     # Stop the runner before its broker without starting the broker at boot.
     after = [ "ci-egress.socket" "ci-egress.service" "n9-volume.service" ];
-    unitConfig.AssertPathExists = [ "${input}/job" "${input}/jit" ];
+    unitConfig.AssertPathExists = [ "${input}/job" "${input}/registration" "${input}/ready" ];
   };
   systemd.services.ci-pilot-smoke = lib.recursiveUpdate (pilot "smoke") {
     serviceConfig = {
@@ -113,6 +141,12 @@ in
       TimeoutStartSec = "30s";
       RuntimeMaxSec = "infinity";
     };
+  };
+  # Beside system.slice and user.slice, so that the coordinators in the one and
+  # Orca in the other both come first.
+  systemd.slices.ci = {
+    description = "CI runner and its broker, behind all other work";
+    sliceConfig = { CPUWeight = "idle"; IOWeight = 1; };
   };
   environment.systemPackages = [ (pkgs.writeShellApplication {
     name = "ci-receive";

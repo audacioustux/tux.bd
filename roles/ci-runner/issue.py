@@ -6,12 +6,19 @@ import json
 import os
 from pathlib import Path
 import re
+import select
+import signal
 import subprocess
 import sys
+import time
 
 
 class AdmissionError(Exception):
     pass
+
+
+class Uncertain(Exception):
+    """GitHub may have registered a runner, so nothing may be tried again."""
 
 
 def require(ok, message):
@@ -32,6 +39,8 @@ def github(path, body=None):
 class Admission:
     identity: str
     request: dict
+    jobs: str
+    check: str
 
 
 def authorize(get, repo, group, run_id, sha, target='n9'):
@@ -85,7 +94,13 @@ def authorize(get, repo, group, run_id, sha, target='n9'):
     return Admission(identity, {
         'name': f'{target}-{selected["id"]}-{run_id}', 'runner_group_id': group,
         'labels': [label], 'work_folder': '_work',
-    })
+    }, path + '/attempts/1/jobs', job['check_run_url'])
+
+
+def given_to(get, admission):
+    """The ID of the runner GitHub gave the approved job to, if any yet."""
+    return next((job.get('runner_id') for job in get(admission.jobs)['jobs']
+                 if job.get('check_run_url') == admission.check), None)
 
 
 def claim(directory, name):
@@ -94,6 +109,101 @@ def claim(directory, name):
         (directory / name).touch(mode=0o600, exist_ok=False)
     except FileExistsError:
         raise AdmissionError('Already attempted. Check the run and runner; never replay an uncertain start.') from None
+
+
+def register(owner, request):
+    result = github(f'orgs/{owner}/actions/runners/generate-jitconfig', request)
+    require(result['runner']['name'] == request['name'], 'JIT response did not identify this runner.')
+    print(f'Issued runner {result["runner"]["id"]}; reconcile in GitHub if delivery is interrupted.', flush=True)
+    return result['runner']['id'], result['encoded_jit_config']
+
+
+class Receiver:
+    """nodes/n9/host/runner-receive.sh, at the other end of one connection. It
+    holds n9's slot and a proven runner, and stops both if the connection ends
+    before it was told that GitHub gave the runner its job."""
+
+    def __init__(self):
+        # A process group of its own, to end ssh and its tunnel together.
+        self.process = subprocess.Popen([Path(__file__).resolve().parents[2] / 'nodes/n9/n9.sh', 'runner'],
+                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0,
+                                        start_new_session=True)
+
+    def __enter__(self):
+        return self
+
+    def ask(self, line, answer, seconds):
+        """n9 says on stderr why it refuses."""
+        deadline = time.monotonic() + seconds
+        got = b''
+        try:
+            self.process.stdin.write(line.encode() + b'\n')
+            while not got.endswith(b'\n'):
+                left = max(0, deadline - time.monotonic())
+                require(select.select([self.process.stdout], [], [], left)[0], f'n9 did not answer in {seconds} seconds.')
+                data = self.process.stdout.read(100)
+                require(data, 'n9 ended the connection.')
+                got += data
+        except BrokenPipeError:
+            raise AdmissionError('n9 ended the connection.') from None
+        require(got.decode() == answer + '\n', 'n9 gave an unexpected answer.')
+
+    def leave(self):
+        """The job goes on without this connection."""
+        self.process.stdin.write(b'seen\n')
+        self.process.stdin.close()
+        require(self.process.wait(15) == 0, 'n9 had already given up.')
+
+    def __exit__(self, *_):
+        self.process.stdin.close()
+        try:
+            self.process.wait(30)  # n9 may take 20 to stop the runner
+        except subprocess.TimeoutExpired:
+            pass
+        # Whatever is left could still deliver what was sent.
+        try:
+            os.killpg(self.process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        self.process.wait()
+        self.process.stdout.close()
+
+
+def run_on_n9(admission, authorized, issue, claimed):
+    with Receiver() as n9:
+        n9.ask(admission.identity, 'ready', 120)
+        deadline = time.monotonic() + 60  # until n9 gives up
+        require(authorized() == admission, 'The dispatch has changed.')
+        require(deadline - time.monotonic() > 30, 'GitHub answers too slowly. Nothing was used up.')
+        claimed()
+        n9.ask('claim', 'claimed', 10)
+        try:
+            runner, registration = issue()
+            n9.ask(registration, 'delivered', 15)
+            deadline = time.monotonic() + 60
+            while True:
+                try:
+                    if given_to(github, admission) == runner:
+                        break
+                except subprocess.SubprocessError:
+                    pass  # one failed look says nothing about the job
+                require(time.monotonic() < deadline, 'GitHub did not show the job on this runner in 60 seconds.')
+                time.sleep(2)
+            n9.leave()
+        except (Exception, KeyboardInterrupt) as exc:
+            # A CalledProcessError names only the command, never the registration.
+            raise Uncertain(str(exc) or type(exc).__name__) from None
+    print(f'GitHub gave the job to runner {runner}. The outcome is in GitHub.')
+
+
+def run_on_laptop(admission, issue, claimed):
+    def receive(operation, **options):
+        subprocess.run(['sudo', '-n', '/run/current-system/sw/bin/ci-laptop-receive', operation], check=True, **options)
+
+    receive('ready', stdin=subprocess.DEVNULL, timeout=90)
+    claimed()
+    _, registration = issue()
+    receive('start', input=admission.identity + '\n' + registration + '\n', text=True, timeout=120)
 
 
 def main():
@@ -108,26 +218,29 @@ def main():
     parser.add_argument('--start', action='store_true', help='issue once to the selected host')
     args = parser.parse_args()
     repo = args.repository
-    admission = authorize(github, repo, args.group, args.run, args.sha, args.target)
+
+    def authorized():
+        return authorize(github, repo, args.group, args.run, args.sha, args.target)
+
+    admission = authorized()
     request = admission.request
     print(json.dumps({'request': request, 'identity': admission.identity, 'start': args.start}),
           flush=True)
     if not args.start:
         return
-    def receiver(operation):
-        if args.target == 'laptop':
-            return ['sudo', '-n', '/run/current-system/sw/bin/ci-laptop-receive', operation]
-        return [Path(__file__).resolve().parents[2] / 'nodes/n9/n9.sh', 'runner-' + operation]
 
-    subprocess.run(receiver('ready'), check=True, stdin=subprocess.DEVNULL, timeout=90)
+    def issue():
+        return register(repo.split('/')[0], request)
+
     # Claim before POST. If even the reply is lost, a new attempt needs a new dispatch.
-    state = Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state')
-    claim(state / 'tux.bd/runner', request['name'])
-    result = github(f'orgs/{repo.split("/")[0]}/actions/runners/generate-jitconfig', request)
-    require(result['runner']['name'] == request['name'], 'JIT response did not identify this runner.')
-    print(f'Issued runner {result["runner"]["id"]}; reconcile in GitHub if delivery is interrupted.', flush=True)
-    subprocess.run(receiver('start'), input=admission.identity + '\n' + result['encoded_jit_config'] + '\n',
-                   text=True, check=True, timeout=120)
+    def claimed():
+        state = Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state')
+        claim(state / 'tux.bd/runner', request['name'])
+
+    if args.target == 'laptop':
+        run_on_laptop(admission, issue, claimed)
+    else:
+        run_on_n9(admission, authorized, issue, claimed)
 
 
 if __name__ == '__main__':
@@ -135,5 +248,10 @@ if __name__ == '__main__':
         main()
     except AdmissionError as exc:
         sys.exit(str(exc))
+    except Uncertain as exc:
+        print(f'Uncertain: {exc}\nGitHub may have a runner for this dispatch. n9 stops its own within two minutes. '
+              'Check the run, remove a leftover runner in GitHub, and use a new dispatch. Never repeat this one.',
+              file=sys.stderr)
+        sys.exit(3)
     except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError):
         sys.exit('Admission or delivery failed. Check GitHub access, runner records and n9 status before a new dispatch.')
