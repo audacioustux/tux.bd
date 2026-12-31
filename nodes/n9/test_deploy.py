@@ -390,7 +390,7 @@ class Found(Case):
     def find(self, runs=None, artifacts=None):
         run_ = {"id": 5, "path": ".github/workflows/checks.yml", "event": "push", "head_branch": "main", "head_sha": REV,
                 "conclusion": "success", "repository": {"id": 1}, "head_repository": {"id": 1}}
-        artifact = {"id": 7, "name": "n9-system", "expired": False, "digest": "sha256:" + "b" * 64}
+        artifact = {"id": 7, "name": "n9-system", "expired": False, "digest": "sha256:" + "b" * 64, "created_at": "2026-12-31T10:00:00Z"}
         (W / "runs").write_text(json.dumps({"workflow_runs": [{**run_, **change} for change in (runs if runs is not None else [{}])]}))
         (W / "artifacts").write_text(json.dumps({"artifacts": [{**artifact, **change} for change in (artifacts if artifacts is not None else [{}])]}))
         script(BIN / "gh", f"case $* in 'auth token') echo secret-token ;; *'/runs?'*) cat {W}/runs ;; *runs/5/artifacts*) cat {W}/artifacts ;; *) exit 1 ;; esac")
@@ -406,11 +406,22 @@ class Found(Case):
         self.assertEqual(self.find(), (0, "b" * 64 + " https://signed.example/x\n"))
         self.assertNotIn("secret-token", (W / "curl-args").read_text())
 
+    def test_a_build_started_by_hand(self):
+        # GitHub keeps none longer than 90 days, and re-runs none after 30.
+        self.assertEqual(self.find([{"event": "workflow_dispatch"}])[0], 0)
+
+    def test_the_latest_of_several(self):
+        # After a re-run. n9 looks for the commit's own store path in it.
+        older = {"id": 9, "created_at": "2026-12-30T10:00:00Z", "digest": "sha256:" + "c" * 64}
+        for artifacts in ([{}, older], [older, {}], [older, {}, {"id": 11, "created_at": "2026-12-31T11:00:00Z", "expired": True}]):
+            with self.subTest(artifacts=artifacts):
+                self.assertEqual(self.find(None, artifacts), (0, "b" * 64 + " https://signed.example/x\n"))
+
     def test_no_other_build(self):
         for runs, artifacts in (
             ([], None), ([{"head_sha": "c" * 40}], None), ([{"conclusion": "failure"}], None), ([{"head_branch": "topic"}], None),
             ([{"event": "pull_request"}], None), ([{"path": ".github/workflows/other.yml"}], None), ([{"head_repository": {"id": 2}}], None),
-            (None, []), (None, [{"expired": True}]), (None, [{"name": "other"}]), (None, [{"digest": None}]), (None, [{}, {}]),
+            (None, []), (None, [{"expired": True}]), (None, [{"name": "other"}]), (None, [{"digest": None}]),
         ):
             with self.subTest(runs=runs, artifacts=artifacts):
                 status, said = self.find(runs, artifacts)

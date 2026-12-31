@@ -6,16 +6,20 @@ set -euo pipefail
 rev=$1
 repo=audacioustux/tux.bd
 die() { echo "No finished system of $rev: $*" >&2; exit 1; }
+# GitHub keeps them for 90 days, and re-runs nothing after 30.
+again='To build it, run: gh workflow run checks.yml --ref main'
 
 run=$(gh api "repos/$repo/actions/workflows/checks.yml/runs?head_sha=$rev&per_page=100" |
   jq -er --arg rev "$rev" '[.workflow_runs[] | select(
-    .path == ".github/workflows/checks.yml" and .event == "push" and .head_branch == "main" and
+    .path == ".github/workflows/checks.yml" and (.event == "push" or .event == "workflow_dispatch") and .head_branch == "main" and
     .head_sha == $rev and .conclusion == "success" and .repository.id == .head_repository.id)][0].id // empty') ||
-  die 'its checks on main have not all passed. Look at the checks workflow in GitHub.'
+  die "its checks on main have not all passed, or GitHub no longer knows of them. $again"
+# A re-run leaves one more. Take the latest: deploy.sh looks in it for the store
+# path that this commit must have.
 artifact=$(gh api "repos/$repo/actions/runs/$run/artifacts?per_page=100" |
   jq -er '[.artifacts[] | select(.name == "n9-system" and .expired == false and
-    (.digest // "" | test("^sha256:[0-9a-f]{64}$")))] | select(length == 1)[0] | "\(.id) \(.digest[7:])"') ||
-  die "run $run has no single usable artifact. If it expired, run it again."
+    (.digest // "" | test("^sha256:[0-9a-f]{64}$")))] | select(length > 0) | max_by(.created_at) | "\(.id) \(.digest[7:])"') ||
+  die "run $run has none that can still be fetched. $again"
 # The token goes in through a pipe, never on a command line.
 url=$(printf 'header = "Authorization: Bearer %s"\n' "$(gh auth token)" |
   curl --fail --silent --show-error --config - --output /dev/null --write-out '%{redirect_url}' \
