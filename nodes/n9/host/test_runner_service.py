@@ -1,7 +1,7 @@
 """What becomes of a job, a stop and a failure in n9's runner units.
 
-runner-vm.nix runs this as root in its VM, and there also as `gh` and as
-GitHub's servers. The stand-in listener does what its registration names."""
+runner-vm.nix runs this as root in its VM, and there also as GitHub. The
+stand-in listener does what its registration names."""
 
 import base64
 import itertools
@@ -22,6 +22,7 @@ REPO, SHA, CHECK = "company/project", "a" * 40, 171
 GITHUB = Path("/run/github")
 ISSUED = GITHUB / "issued"  # a line for each registration it was asked for
 EVENTS = GITHUB / "events"  # a line for each thing a listener told it
+API = GITHUB / "api"  # where the VM's `gh` asks
 REPLY = GITHUB / "reply"  # it answers a request for a registration once this exists
 DOWN = GITHUB / "down"  # its names do not resolve while this exists
 PUBLIC, RESOLVER = "203.0.113.10", "169.254.169.253"
@@ -31,7 +32,7 @@ RUNS = itertools.count(int(time.time()))  # none twice, also not in the next pro
 
 
 def github():
-    """api.github.com:443 and the resolver, without TLS."""
+    """api.github.com:443 and the resolver, without TLS, and what `gh` asks."""
     for args in ("link set lo up", f"addr add {PUBLIC}/24 dev github0", "link set github0 up",
                  "route add default via 203.0.113.1", f"addr add {RESOLVER}/32 dev lo"):
         subprocess.run(["ip", *args.split()], check=True)
@@ -51,11 +52,20 @@ def github():
             except OSError:
                 pass
 
-    def serve(listener):
-        while True:
-            threading.Thread(target=one, args=(listener.accept()[0],), daemon=True).start()
+    def asked(c):
+        with c, c.makefile("rwb") as f:
+            path, behaviour = f.readline().decode().split()
+            f.write(json.dumps(gh(path, behaviour, f.read())).encode())
 
-    threading.Thread(target=serve, args=(socket.create_server((PUBLIC, 443)),), daemon=True).start()
+    def serve(listener, answer):
+        while True:
+            threading.Thread(target=answer, args=(listener.accept()[0],), daemon=True).start()
+
+    threading.Thread(target=serve, args=(socket.create_server((PUBLIC, 443)), one), daemon=True).start()
+    api = socket.socket(socket.AF_UNIX)
+    api.bind(str(API))
+    api.listen()
+    threading.Thread(target=serve, args=(api, asked), daemon=True).start()
     dns = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     dns.bind((RESOLVER, 53))
     while True:
@@ -69,18 +79,18 @@ def github():
                    + struct.pack(">HHHIH", 0xC00C, 1, 1, 0, 4) + socket.inet_aton(PUBLIC), client)
 
 
-def gh(path):
+def gh(path, behaviour, body):
     group = "orgs/company/actions/runner-groups/8"
     repo = {"full_name": REPO, "id": 27, "private": True}
     if path == "orgs/company/actions/runners/generate-jitconfig":
-        name = json.load(sys.stdin)["name"]
+        name = json.loads(body)["name"]
         with ISSUED.open("a") as f:
             f.write(name + "\n")
         while not REPLY.exists():
             time.sleep(0.05)
         run = int(name.split("-")[-1])
         return {"runner": {"id": 1000 + run, "name": name},
-                "encoded_jit_config": registration(run, os.environ["BEHAVIOUR"])}
+                "encoded_jit_config": registration(run, behaviour)}
     run = int((re.search(r"/runs/(\d+)", path) or [0, 0])[1])
     told = events(run)
     job = {"name": "arm", "status": "queued", "run_id": run, "run_attempt": 1, "head_sha": SHA, "labels": ["n9-project-pilot"],
@@ -161,7 +171,7 @@ def ssh():
 
 class Case(unittest.TestCase):
     def setUp(self):
-        GITHUB.mkdir(exist_ok=True)
+        self.assertTrue(eventually(API.exists, 60), "the stand-in for GitHub is not up")
         ISSUED.write_text("")
         REPLY.touch()
         DOWN.unlink(missing_ok=True)
@@ -359,7 +369,9 @@ class Service(Case):
         self.assertEqual(self.issued(), 1)
 
     def test_not_beside_the_smoke_test(self):
-        self.override("ci-pilot-smoke.service", "ExecStart=", "ExecStart=/run/current-system/sw/bin/sleep 25")
+        # Until this case stops it, however long the operator takes to arrive.
+        self.override("ci-pilot-smoke.service", "TimeoutStartSec=infinity", "ExecStart=",
+                      "ExecStart=/run/current-system/sw/bin/sleep infinity")
         systemctl("start", "--no-block", "ci-pilot-smoke")
         self.refused(self.admit(), "occupied")
         systemctl("stop", "ci-pilot-smoke")
@@ -402,8 +414,11 @@ class Service(Case):
         for pid in frozen:
             os.kill(pid, signal.SIGSTOP)
         REPLY.touch()
-        with self.subTest("reported"):  # and go on, to see what comes later
-            self.uncertain(operator)
+        # Not for its output: a connection left behind would hold that open
+        # until n9's own minute is over, and hide what it can still deliver.
+        self.assertEqual(operator.wait(120), 3)
+        with self.subTest("nothing is left of the connection"):
+            self.assertEqual(ssh(), [])
         for pid in frozen:  # were it still there, it would now deliver
             try:
                 os.kill(pid, signal.SIGCONT)
@@ -413,6 +428,7 @@ class Service(Case):
         time.sleep(3)
         self.assertIn(show("ci-pilot.service", "ActiveState"), INACTIVE)
         self.assertEqual(self.told(), {})
+        self.assertRegex(self.said(operator), "(?i)uncertain")
 
     def test_a_silent_github_ends_the_wait(self):
         operator = self.waiting()
@@ -606,9 +622,7 @@ class Boot(Case):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:2] == ["gh"]:
-        print(json.dumps(gh(sys.argv[5])))
-    elif sys.argv[1:] == ["github"]:
+    if sys.argv[1:] == ["github"]:
         github()
     elif sys.argv[1:] == ["hold-on"]:  # leaves a job that will not stop
         case = Case()

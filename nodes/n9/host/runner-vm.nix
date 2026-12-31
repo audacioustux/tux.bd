@@ -130,7 +130,10 @@ let
     excludeShellChecks = [ "SC2016" ];
   };
 
-  gh = pkgs.writeShellScriptBin "gh" ''exec python3 -B ${test} gh "$@"'';
+  # Small, as an admission asks a dozen times and has limits on how long.
+  gh = pkgs.writeShellScriptBin "gh" ''
+    exec ${lib.getExe pkgs.socat} -t 90 - UNIX-CONNECT:/run/github/api < <(echo "$4 $BEHAVIOUR"; cat)
+  '';
   tofu = pkgs.writeShellScriptBin "tofu" ''
     [[ $1 != output ]] || echo '{"endpoint":"eice-0123456789abcdef0","volume":"vol-0123456789abcdef0","group":"n9"}'
   '';
@@ -188,7 +191,7 @@ pkgs.testers.runNixOSTest {
       github = {
         wantedBy = [ "multi-user.target" ];
         after = [ "network.target" ];
-        path = [ pkgs.iproute2 pkgs.python3 ];
+        path = with pkgs; [ iproute2 openssl python3 ];
         script = ''
           ip netns add github
           ip link add host0 type veth peer name github0 netns github
