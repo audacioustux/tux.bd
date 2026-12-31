@@ -37,8 +37,8 @@ def interrupted(*_):
     """Once. What follows stops the runner, takes a minute at most and must not
     be cut short by an impatient second one."""
     ignore_endings()
-    print('Interrupted. Closing the connection; n9 may take 20 seconds to stop the runner.', file=sys.stderr, flush=True)
-    raise KeyboardInterrupt
+    print('Interrupted. Closing the connection; this can take a minute.', file=sys.stderr, flush=True)
+    raise KeyboardInterrupt('Interrupted.')
 
 
 def require(ok, message):
@@ -253,7 +253,7 @@ def run_on_n9(admission, authorized, issue, claimed):
             n9.leave()
     except (Exception, KeyboardInterrupt) as exc:
         # A CalledProcessError names only the command, never the registration.
-        why = f'{exc or type(exc).__name__} {state}'
+        why = f'{(str(exc) or type(exc).__name__).rstrip(".")}. {state}'
         raise (AdmissionError if state in (UNTOUCHED, CLAIMED) else Uncertain)(why) from None
     print(f'GitHub gave the job to runner {runner}. The outcome is in GitHub.')
 

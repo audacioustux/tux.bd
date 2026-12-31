@@ -59,6 +59,7 @@ echo delivered
 if [[ $N9 == unseen ]]; then cat > /dev/null; sleep 3; exit 1; fi
 read -r word
 [[ $word == seen ]] || exit 1
+if [[ $N9 == silent ]]; then touch "$STATE/seen"; cat > /dev/null; exit; fi
 [[ $N9 == unconfirmed ]] || echo alone
 [[ $N9 == prompt ]] || sleep 300
 '''
@@ -107,8 +108,8 @@ class Handover(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         # At once, as most of them only wait.
-        cls.operators = {n9: Operator(n9) for n9 in ('prompt', 'slow', 'unconfirmed', 'unclaimed', 'proving', 'unseen')}
-        for n9, reached in (('proving', 'proving'), ('unseen', 'delivered')):
+        cls.operators = {n9: Operator(n9) for n9 in ('prompt', 'slow', 'unconfirmed', 'unclaimed', 'proving', 'unseen', 'silent')}
+        for n9, reached in (('proving', 'proving'), ('unseen', 'delivered'), ('silent', 'seen')):
             cls.operators[n9].wait_for(reached)
             time.sleep(0.5)
             for _ in range(3):  # an impatient operator
@@ -145,13 +146,19 @@ class Handover(unittest.TestCase):
     def test_interrupted_before_the_claim(self):
         status, said = self.ended('proving')
         self.assertEqual(status, 1, said)
-        self.assertIn('Nothing was used up', said)
+        self.assertIn('Interrupted. Nothing was used up', said)
 
     def test_interrupted_again_after_github_was_asked(self):
         status, said = self.ended('unseen')
         self.assertEqual(status, 3, said)
-        self.assertIn('Uncertain', said)
+        self.assertIn('Uncertain: Interrupted. GitHub may have', said)
         self.assertIn('n9 stops', said)
+
+    def test_interrupted_when_the_job_may_go_on(self):
+        status, said = self.ended('silent')
+        self.assertEqual(status, 3, said)
+        self.assertIn('Uncertain: Interrupted. GitHub gave the job to runner 5', said)
+        self.assertNotRegex(said, 'stop')
 
 
 if __name__ == '__main__':
