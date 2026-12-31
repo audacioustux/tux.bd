@@ -108,9 +108,18 @@ class Memory(unittest.TestCase):
                 time.sleep(3)
                 self.assertEqual(state("ci-pilot"), "active", "it was stopped too early")
                 memory(total, short)
-                self.assertTrue(ended("ci-pilot", 5), "it goes on")
+                self.assertTrue(ended("ci-pilot", 8), "it goes on")
                 self.assertEqual(systemctl("show", "-P", "Result", "ci-pilot"), "success", "it was not asked to stop")
                 self.assertGreater(short, total * FIX["earlyoom"] / 100 + 4, "earlyoom would have acted by then")
+
+    def test_a_short_dip_does_not_end_it(self):
+        self.start()
+        for _ in range(3):  # nor do several, with enough in between
+            memory(123, 11.9)
+            time.sleep(1.3)
+            memory(123, 100)
+            time.sleep(1.7)
+            self.assertEqual(state("ci-pilot"), "active", "a dip of 1.3 seconds stopped it")
 
     def test_no_runner_without_its_watcher(self):
         self.start()

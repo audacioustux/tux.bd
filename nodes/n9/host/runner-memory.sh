@@ -1,7 +1,8 @@
 # shellcheck shell=bash
 # runner-memory: prints how many KiB of memory n9 has available beyond what it
-# keeps for everyone else. runner-memory watch: ends once that is used up, and
-# the runner, whose unit is bound to this one, is then stopped.
+# keeps for everyone else. runner-memory watch: ends once that is used up in
+# three readings in a row, as a short dip is no reason to lose a job. The
+# runner, whose unit is bound to this one, is then stopped.
 #
 # earlyoom acts later, but may choose someone's build: OMP marks its shell jobs
 # as the first to go, just as GitHub's runner marks its steps. It goes by a
@@ -25,8 +26,10 @@ spare() {
 
 spare
 [[ ${1:-} == watch ]] || { echo "$left"; exit; }
-while ((left >= 0)); do
+low=0
+while ((low < 3)); do
   sleep 1
   spare
+  if ((left < 0)); then low=$((low + 1)); else low=0; fi
 done
 echo "n9 is short of memory: $((-left >> 10)) MiB less than its reserve is available. Stopping the runner."
