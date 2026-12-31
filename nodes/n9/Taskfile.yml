@@ -5,8 +5,10 @@ tasks:
     desc: Evaluate the ARM system and test both network paths without AWS credentials
     cmd: ./n9.sh check
   check-runner:
-    desc: Test the CI broker and listener offline on Linux with user namespaces
-    cmd: python3 -B host/test_runner_egress.py
+    desc: Test the CI broker, listener and system call filter offline on Linux with user namespaces
+    cmds:
+      - python3 -B host/test_runner_egress.py
+      - python3 -B host/test_runner_filter.py
   check-service:
     desc: Put jobs, stops and failures through the runner's units in a VM (Linux with KVM, 20 minutes)
     cmd: $(nix-build --no-out-link host/runner-vm.nix -A driver)/bin/nixos-test-driver

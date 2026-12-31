@@ -1,6 +1,8 @@
 /* Prints the filter bubblewrap puts on the job: system calls that its unit
- * allows (runner.nix) because bubblewrap builds the sandbox with them, and
- * that nothing inside has a use for. */
+ * allows (runner.nix), and that nothing inside has a use for. Bubblewrap builds
+ * the sandbox with most of them. The last two are ways into the kernel, which
+ * the job shares with n9, that many of its flaws were found through.
+ * test_runner_filter.py tries them. */
 #include <errno.h>
 #include <linux/sched.h>
 #include <seccomp.h>
@@ -12,6 +14,7 @@ static const int refused[] = {
     SCMP_SYS(fsconfig), SCMP_SYS(fspick), SCMP_SYS(mount_setattr),
     SCMP_SYS(unshare), SCMP_SYS(setns), SCMP_SYS(sethostname), SCMP_SYS(setdomainname),
     SCMP_SYS(add_key), SCMP_SYS(keyctl), SCMP_SYS(request_key),
+    SCMP_SYS(io_uring_setup), SCMP_SYS(userfaultfd),
 };
 static const unsigned long namespaces[] = {
     CLONE_NEWUSER, CLONE_NEWNS, CLONE_NEWNET, CLONE_NEWPID,
