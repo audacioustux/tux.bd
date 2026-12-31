@@ -10,6 +10,9 @@ tasks:
   check-service:
     desc: Put jobs, stops and failures through the runner's units in a VM (Linux with KVM, 20 minutes)
     cmd: $(nix-build --no-out-link host/runner-vm.nix -A driver)/bin/nixos-test-driver
+  check-deploy:
+    desc: Test what a deploy fetches and refuses (Linux with a systemd user session)
+    cmd: python3 -B test_deploy.py
   image:
     desc: Build a private AMI at the reviewed revision (starts a paid builder)
     interactive: true

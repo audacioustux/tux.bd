@@ -54,8 +54,14 @@ case $1 in
     rev=$(git rev-parse --verify 'HEAD^{commit}')
     git ls-remote --exit-code https://github.com/audacioustux/tux.bd.git refs/heads/main | grep -q "^$rev" || die 'Check out the current upstream main first.'
     git diff --quiet HEAD -- . || die 'Commit the reviewed n9 changes first.'
-    remote root "$id" bash -s -- preview "$rev" <deploy.sh
-    system=$(remote root "$id" readlink -f /run/n9-deploy/system </dev/null)
+    # The name of a system follows from its sources, so evaluating the reviewed
+    # ones here tells their build from any other commit's.
+    system=$(nix --extra-experimental-features 'nix-command flakes' eval --raw \
+      '.#nixosConfigurations.n9.config.system.build.toplevel' --no-write-lock-file)
+    # GitHub's address is good for a minute, and n9 fetches from it directly:
+    # the SSH tunnel throttles large transfers.
+    build=$(./find-system.sh "$rev")
+    remote root "$id" bash -s -- preview "$system" "${build%% *}" "$(printf %q "${build#* }")" <deploy.sh
     read -r -p "Type ${rev:0:12} to apply this to the running n9: " answer
     [[ $answer == "${rev:0:12}" ]] || die 'Not confirmed. Nothing was changed.'
     remote root "$id" bash -s -- switch "$system" <deploy.sh ;;

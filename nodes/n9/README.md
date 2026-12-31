@@ -9,6 +9,7 @@ One replaceable ARM64 Spot machine, one encrypted workspace disk. The client can
 | `flake.nix`, `host/` | ARM64 OS, SSH, metadata firewall, disk verification, browser and console |
 | `image.sh`, `image-data.sh` | A private AMI built from a reviewed commit, without a workspace or credentials |
 | `deploy.sh` | Preview, apply or undo a reviewed commit on the running host |
+| `find-system.sh`, `pack-system.sh` | The finished system that GitHub's ARM machines build of each commit on `main` |
 | `network.tf`, `volume.tf`, `group.tf` | Private SSH, disk and attachment role, launch template and one Spot group |
 | `backup.tf` | Daily workspace snapshots and a separate lifecycle service role |
 | `n9.sh`, `provision.sh`, `access.sh` | Operator commands, AWS preflight and private SSH |
@@ -115,7 +116,7 @@ The profile keeps OmniRoute fallbacks only. It copies the operator's advisor set
 - Use OMP's own headless browser for UI checks. `app: "relay"` requires a separately approved tunnel to loopback port 19222. The old iMac pilot grant does not apply. Processes that can reach a live relay can control signed-in tabs. Never expose relay, DevTools or Zellij Web publicly.
 - Stop by draining work and setting `running` to `false` before plan/apply. The root is disposable. For a clean checkpoint, snapshot the detached data disk. A restored copy has the original identities and marker: keep it offline, rotate credentials and verify the source before rebinding it. Never force-detach or start two writers.
 - To grow the workspace disk, raise `size` in `volume.tf`, apply, then run `resize2fs` on the `/srv/n9` device as root. Both steps work while the host runs. AWS cannot shrink a disk.
-- For most host changes, land them on `main` and run `task n9:deploy`. It builds that commit on n9, shows what would restart and asks before applying. It refuses a change that would stop agent sessions, the workspace disk or the firewall. Running agents keep their current OMP and Zellij until their session restarts. A stopped console or project unit may start again.
+- For most host changes, land them on `main` and run `task n9:deploy`. It takes the finished system that the `n9-system` workflow built of that commit, checks it against the SHA-256 GitHub recorded, shows what would restart, `dev`'s own services included, and asks before applying. **Nothing is compiled on n9:** if a store path is missing, it is named and the deploy refused. So is a change that would stop agent sessions, Orca or the user manager it runs under, the workspace disk or the firewall. The operator needs `gh` access to this repository. Running agents keep their current OMP and Zellij until their session restarts. A stopped console or project unit may start again.
 - `task n9:rollback` returns to the system that ran before the last deploy. It is refused if that system predates this command, because it would restart every session.
 - A deploy lasts until the host restarts. A rebooted or replaced host starts from its image, so **run `task n9:deploy` again after either.** Build a new image for a kernel update, a refused change, or before a planned move.
 - A deploy needs 10 GiB free on the system disk. Old builds stay there: as root, `nix-collect-garbage` removes those that nothing uses.
