@@ -5,11 +5,12 @@ name: checks
 on:
   push:
   pull_request:
-  workflow_dispatch: # for a commit of main whose finished system has expired
+  workflow_dispatch: # on main, before `task n9:deploy`: leaves n9's finished system
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # With the event, or a run started by hand and a push would cancel each other.
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -35,9 +36,10 @@ jobs:
       - run: nix build --no-link ./images#devbox ./images#proxy
 
   # n9's whole system on the machines it runs on (arm64). This also runs GitHub's
-  # own tests of its runner, with ours for the check that n9 adds to it. For a
-  # commit of main it leaves the finished system for `task n9:deploy`, because
-  # nothing may be compiled on n9 while people work there. It holds no secret:
+  # own tests of its runner, with ours for the check that n9 adds to it. Started
+  # by hand on main, it leaves the finished system for `task n9:deploy`, because
+  # nothing may be compiled on n9 while people work there. Not for every push:
+  # one is 224 MB, and GitHub may allow this account 500. It holds no secret:
   # anyone can build the same.
   n9:
     runs-on: ubuntu-24.04-arm
@@ -53,7 +55,7 @@ jobs:
           echo "$system"
           wc -l "$RUNNER_TEMP"/n9-system/{own,public}
           du -h "$RUNNER_TEMP/n9-system/own.nar.zst"
-      - if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+      - if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: n9-system

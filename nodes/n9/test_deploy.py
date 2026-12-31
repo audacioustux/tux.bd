@@ -388,7 +388,7 @@ class Found(Case):
     """Which build of GitHub's is taken for a commit."""
 
     def find(self, runs=None, artifacts=None):
-        run_ = {"id": 5, "path": ".github/workflows/checks.yml", "event": "push", "head_branch": "main", "head_sha": REV,
+        run_ = {"id": 5, "path": ".github/workflows/checks.yml", "event": "workflow_dispatch", "head_branch": "main", "head_sha": REV,
                 "conclusion": "success", "repository": {"id": 1}, "head_repository": {"id": 1}}
         artifact = {"id": 7, "name": "n9-system", "expired": False, "digest": "sha256:" + "b" * 64, "created_at": "2026-12-31T10:00:00Z"}
         (W / "runs").write_text(json.dumps({"workflow_runs": [{**run_, **change} for change in (runs if runs is not None else [{}])]}))
@@ -406,9 +406,12 @@ class Found(Case):
         self.assertEqual(self.find(), (0, "b" * 64 + " https://signed.example/x\n"))
         self.assertNotIn("secret-token", (W / "curl-args").read_text())
 
-    def test_a_build_started_by_hand(self):
-        # A build is kept for 14 days, and GitHub re-runs none after 30.
-        self.assertEqual(self.find([{"event": "workflow_dispatch"}])[0], 0)
+    def test_a_push_leaves_none(self):
+        # Its run is no reason to overlook the one started by hand.
+        self.assertEqual(self.find([{"id": 6, "event": "push"}, {}])[0], 0)
+        status, said = self.find([{"event": "push"}])
+        self.assertNotEqual(status, 0, said)
+        self.assertIn("gh workflow run checks.yml --ref main\n", said)
 
     def test_the_latest_of_several(self):
         # After a re-run. n9 looks for the commit's own store path in it.

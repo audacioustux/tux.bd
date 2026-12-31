@@ -6,14 +6,14 @@ set -euo pipefail
 rev=$1
 repo=audacioustux/tux.bd
 die() { echo "No finished system of $rev: $*" >&2; exit 1; }
-# They are kept for 14 days, and GitHub re-runs nothing after 30.
-again='To build it, run: gh workflow run checks.yml --ref main'
+# Only a run started by hand leaves one, and GitHub keeps it for 14 days.
+again='To build one, which takes about seven minutes, run: gh workflow run checks.yml --ref main'
 
 run=$(gh api "repos/$repo/actions/workflows/checks.yml/runs?head_sha=$rev&per_page=100" |
   jq -er --arg rev "$rev" '[.workflow_runs[] | select(
-    .path == ".github/workflows/checks.yml" and (.event == "push" or .event == "workflow_dispatch") and .head_branch == "main" and
+    .path == ".github/workflows/checks.yml" and .event == "workflow_dispatch" and .head_branch == "main" and
     .head_sha == $rev and .conclusion == "success" and .repository.id == .head_repository.id)][0].id // empty') ||
-  die "its checks on main have not all passed, or GitHub no longer knows of them. $again"
+  die "no run of the checks that was started by hand on main has passed for it. $again"
 # A re-run leaves one more. Take the latest: deploy.sh looks in it for the store
 # path that this commit must have.
 artifact=$(gh api "repos/$repo/actions/runs/$run/artifacts?per_page=100" |
