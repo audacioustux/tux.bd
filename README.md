@@ -26,7 +26,7 @@ run heavy commands, and a development host in AWS. A **node** is a machine, a
 | [`n5`](nodes/n5/README.md) | A second, borrowed Mac, in Docker | Worker for `remote` |
 | [`n6`](nodes/n6/README.md) | Mac mini, in Docker | Small worker for `remote` |
 | [`n7`, `n8`](roles/spot/README.md) | AWS Spot, Mumbai | Workers that start when runs wait and stop when idle. Defined in `roles/spot`, not `nodes/` |
-| [`n9`](nodes/n9/README.md) | AWS Spot, Stockholm | Development host for OMP. Not a worker or a CI runner |
+| [`n9`](nodes/n9/README.md) | AWS Spot, Stockholm | Development host for OMP. Optional [single-job ARM pilot](nodes/n9/README.md#arm-runner-pilot), not a general CI pool |
 
 `n3` in comments means the development environment on n1. Nothing here defines
 an `n2`.

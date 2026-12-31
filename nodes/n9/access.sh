@@ -37,6 +37,7 @@ remote() {
 }
 
 case $1 in
+  runner-ready|runner-start) remote root "$id" ci-receive "${1#runner-}" ;;
   initialize)
     read -r -p "Type $volume to format the blank n9 disk on $id: " answer
     [[ $answer == "$volume" ]] || die 'Not confirmed.'

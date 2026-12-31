@@ -4,6 +4,9 @@ tasks:
   check:
     desc: Evaluate the ARM system and test both network paths without AWS credentials
     cmd: ./n9.sh check
+  check-runner:
+    desc: Test the CI broker and listener offline on Linux with user namespaces
+    cmd: python3 -B host/test_runner_egress.py
   image:
     desc: Build a private AMI at the reviewed revision (starts a paid builder)
     interactive: true

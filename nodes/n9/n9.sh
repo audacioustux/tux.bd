@@ -16,9 +16,11 @@ case ${1:-} in
     tofu -chdir=console fmt -check -diff
     TF_DATA_DIR="$TF_DATA_DIR/console" tofu -chdir=console validate
     shellcheck ./*.sh host/*.sh profile/*.sh
+    python3 -B -m unittest discover -s ../../roles/ci-runner
     nix eval --raw "path:$PWD#nixosConfigurations.n9.config.system.build.toplevel.drvPath" --no-write-lock-file
     echo
     exit ;;
+  runner-ready|runner-start) [[ ! -t 0 ]] || { echo 'Use roles/ci-runner/issue.py.' >&2; exit 2; } ;;
   image|plan|apply|initialize|profile|deploy|rollback|ssh|attach|tickify|anydrop|cortex|thegrid|web|token|viewer-token|status) ;;
   *) echo 'Usage: n9.sh check|image|plan|apply|initialize|profile|deploy|rollback|ssh|attach|tickify|anydrop|cortex|thegrid|web|token|viewer-token|status' >&2; exit 2 ;;
 esac

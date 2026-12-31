@@ -6,6 +6,7 @@
     ./workspace.nix
     ./viewer.nix
     ./console.nix
+    ./runner.nix
   ];
   system.stateVersion = "26.05";
   networking.hostName = "n9";
